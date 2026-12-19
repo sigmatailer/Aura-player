@@ -115,7 +115,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
         newLiked = state.likedTracks.filter(t => t.id !== track.id);
         syncListener?.onTrackLiked?.(track, false);
       } else {
-        newLiked = [track, ...state.likedTracks];
+        newLiked = [{...track, addedAt: Date.now()}, ...state.likedTracks];
         syncListener?.onTrackLiked?.(track, true);
       }
       safeStorageSet('liked_tracks', newLiked);
@@ -131,7 +131,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
       const newPlaylist: Playlist = {
         id: 'pl_' + now.toString(),
         name,
-        tracks,
+        tracks: tracks.map(t => ({...t, addedAt:now})),
         coverUrl,
         updatedAt: now
       };
@@ -179,7 +179,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
       let modifiedPlaylist: Playlist | null = null;
       const newPlaylists = state.playlists.map(p => {
         if (p.id === playlistId && !p.tracks.some(t => t.id === track.id)) {
-          const updated = { ...p, tracks: [...p.tracks, track], updatedAt: now };
+          const updated = { ...p, tracks: [...p.tracks, {...track, addedAt: now}], updatedAt: now };
           modifiedPlaylist = updated;
           return updated;
         }

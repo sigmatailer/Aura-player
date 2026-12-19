@@ -71,7 +71,7 @@ class WaveAnalyticsService {
       const pb = pocketBaseService.pb;
       const userId = pocketBaseService.getUserId();
 
-      await pb.collection('wave_analytics').create({
+      const event = {
         user: userId || null,
         track_id: track.id,
         title: track.title,
@@ -80,8 +80,15 @@ class WaveAnalyticsService {
         total_duration: Math.round(totalDuration),
         is_skipped: isSkipped,
         is_completed: isCompleted,
-        device_info: pocketBaseService.getDeviceName()
-      });
+        device_info: pocketBaseService.getDeviceName() + '|at=' + Date.now() + '|year=' + new Date().getFullYear()
+      };
+      try {
+        const key = 'mobile-listens-' + (userId || 'guest');
+        const entries = JSON.parse(localStorage.getItem(key) || '[]');
+        localStorage.setItem(key, JSON.stringify([...entries.slice(-2999), event]));
+        window.dispatchEvent(new Event('aura-listen'));
+      } catch {}
+      if (userId) await pb.collection('wave_analytics').create(event);
     } catch (e) {
       // If offline or network glitch, store locally
       this.localAnalyticsBuffer.push(log);

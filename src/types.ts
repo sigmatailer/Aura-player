@@ -6,6 +6,7 @@ export interface Track {
   album: string;
   duration: number; // В секундах
   genre?: string;
+  addedAt?: number;
   
   // Обложки
   originalCoverUrl: string | null; // Blob URL из встроенных тегов

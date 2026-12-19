@@ -212,7 +212,7 @@ class PocketBaseService {
   }
 
   constructor() {
-    const url = useAuthStore.getState().serverUrl || 'http://31.77.15.175:8090';
+    const url = useAuthStore.getState().serverUrl || 'https://31.77.15.175';
     this.pb = new PocketBase(url);
     this.pb.autoCancellation(false);
 

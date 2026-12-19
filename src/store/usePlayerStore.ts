@@ -380,7 +380,7 @@ export const usePlayerStore = create<PlayerState>()(
     {
       name: 'player-storage',
       partialize: (state) => ({ 
-        queue: state.queue,
+        queue: state.queue, playbackContext:state.playbackContext,
         currentTrackIndex: state.currentTrackIndex,
         history: state.history || [],
         volume: state.volume, 

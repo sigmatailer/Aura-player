@@ -7,7 +7,7 @@ import { usePlayerStore } from './usePlayerStore';
 export interface CachedTrackInfo {
   trackId: string;
   cachedPath: string;
-  cachedAt: number;
+  cachedAt: number; track?: Track;
 }
 
 export interface CacheStats {
@@ -70,7 +70,7 @@ export const useCacheStore = create<CacheState>()(
               [track.id]: {
                 trackId: track.id,
                 cachedPath,
-                cachedAt: Date.now(),
+                cachedAt: Date.now(), track,
               }
             },
             cachingTrackIds: state.cachingTrackIds.filter(id => id !== track.id),
@@ -157,7 +157,7 @@ export const useCacheStore = create<CacheState>()(
       }
     }),
     {
-      name: 'aura-tracks-cache-store',
+      name: 'aura-tracks-cache-store', partialize: state => ({ cachedTracks:state.cachedTracks }),
     }
   )
 );

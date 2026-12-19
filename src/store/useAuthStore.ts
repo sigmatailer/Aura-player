@@ -64,10 +64,10 @@ interface AuthState {
   logout: () => void;
 }
 
-const DEFAULT_SERVER_URL = 'http://31.77.15.175:8090';
+const DEFAULT_SERVER_URL = 'https://31.77.15.175';
 
 export const useAuthStore = create<AuthState>((set) => {
-  const savedServer = localStorage.getItem('aura_pb_server') || DEFAULT_SERVER_URL;
+  const savedServer = localStorage.getItem('aura_pb_server')?.replace('http://31.77.15.175:8090',DEFAULT_SERVER_URL) || DEFAULT_SERVER_URL;
   const savedUser = localStorage.getItem('aura_pb_user');
   const savedToken = localStorage.getItem('aura_pb_token');
   const initialUser = savedUser ? JSON.parse(savedUser) : null;

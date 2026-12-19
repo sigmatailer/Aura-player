@@ -20,6 +20,8 @@ export const isMobile = isIOS || isAndroid || (typeof navigator !== 'undefined' 
 
 export class AudioService {
   private audio: HTMLAudioElement;
+  private heard = 0;
+  private lastPosition = 0;
   private currentLoadId: number = 0;
   private isLoadingTrack: boolean = false;
   private isFallingBack: boolean = false;
@@ -64,6 +66,9 @@ export class AudioService {
     
     // Подписываемся на события аудио
     this.audio.addEventListener('timeupdate', () => {
+      const delta = this.audio.currentTime - this.lastPosition;
+      if (!this.audio.seeking && delta > 0 && delta < 2) this.heard += delta;
+      this.lastPosition = this.audio.currentTime;
       usePlayerStore.getState().setProgress(this.audio.currentTime);
       const curSec = Math.floor(this.audio.currentTime);
       if (curSec % 4 === 0) {
@@ -231,7 +236,7 @@ export class AudioService {
       if (currentTrack) {
         waveAnalyticsService.logTrackEvent({
           track: currentTrack,
-          listenedSeconds: this.audio.currentTime,
+          listenedSeconds: this.heard,
           totalDuration: this.audio.duration || currentTrack.duration,
           isSkipped: false,
           isCompleted: true
@@ -241,6 +246,7 @@ export class AudioService {
       // Immediately pause old track to prevent any audio bleed
       this.audio.pause();
 
+      this.heard = this.lastPosition = 0;
       state.nextTrack(true);
       
       // Fix: Если трек остался тот же (например, включен repeat "one"), вручную перезапускаем плеер с 0:00
@@ -299,8 +305,9 @@ export class AudioService {
         this.audio.pause();
         this.audio.currentTime = 0;
         this.resumeAudioContext();
-        if (prevTrack) {
-          const listened = prevState.progress || 0;
+        if (prevTrack && this.heard > 0) {
+          const listened = this.heard;
+          this.heard = this.lastPosition = 0;
           const dur = prevTrack.duration || 0;
           const isCompleted = dur > 5 && listened >= dur * 0.75;
           const isSkipped = !isCompleted && listened < 25;

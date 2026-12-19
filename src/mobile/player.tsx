@@ -1,0 +1,675 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Heart,
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  CloudDownload,
+  Share2,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  SkipForward,
+  SkipBack,
+  MoreVertical,
+  SlidersHorizontal,
+  Type,
+  ListEnd,
+  ListPlus,
+  User,
+  Check,
+  AudioLines,
+} from "lucide-react";
+import { audioService, isIOS } from "../services/AudioService";
+import {
+  api,
+  art,
+  artist,
+  back,
+  cache,
+  change,
+  enqueue,
+  library,
+  newList,
+  player,
+  prefs,
+  saveAudio,
+  set,
+  share,
+  time,
+  ui,
+  wave,
+  type Track,
+} from "./core";
+import { Art, cached, Row, Rows, Tabs, Toggle } from "./common";
+import { Create } from "./library";
+import { MediaSheet, useSlots } from "./looks";
+
+const styles = ["Обычный", "Масштаб", "Размытие", "Кино", "Сдвиг"];
+const anim = [
+  "Обычная",
+  "Фейд",
+  "Размытие",
+  "Переворот",
+  "Отскок",
+  "Волна",
+  "Всплытие",
+  "Дрейф",
+  "Глубина",
+];
+type Line = { at: number; text: string };
+function parse(text: string): Line[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((x) => {
+      const stamps = [...x.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      const content = x.replace(/\[.*?\]/g, "").trim();
+      return !content
+        ? []
+        : stamps.length
+          ? stamps.map((m) => ({ at: +m[1] * 60 + +m[2], text: content }))
+          : [{ at: -1, text: content }];
+    })
+    .sort((a, b) => a.at - b.at);
+}
+function Lyrics({ t }: { t: Track }) {
+  const [lines, load] = useState<Line[]>(),
+    p = prefs(),
+    progress = player((s) => s.progress) + p.offset / 1000;
+  const ref = useRef<HTMLDivElement>(null),
+    timer = useRef(0),
+    held = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    async function read() {
+      try {
+        const list = await (
+          await cached(
+            "https://lrclib.net/api/search?q=" +
+              encodeURIComponent(t.artist + " " + t.title),
+            "lyrics",
+          )
+        ).json();
+        const match =
+          list
+            .filter((x: any) => x.syncedLyrics)
+            .sort(
+              (a: any, b: any) =>
+                Math.abs(a.duration - t.duration) -
+                Math.abs(b.duration - t.duration),
+            )[0] || list[0];
+        if (match?.syncedLyrics || match?.plainLyrics)
+          return parse(match.syncedLyrics || match.plainLyrics);
+      } catch {}
+      const data = await api("tracks/" + t.filePath.slice(7) + "/supplement");
+      return parse(data.lyrics?.syncLyrics || data.lyrics?.fullLyrics || "");
+    }
+    read()
+      .catch(() => [])
+      .then((x) => {
+        if (alive) load(x);
+      });
+    return () => {
+      alive = false;
+      clearTimeout(timer.current);
+    };
+  }, [t.id]);
+  const active =
+    lines?.reduce((a, l, i) => (l.at >= 0 && progress >= l.at ? i : a), -1) ??
+    -1;
+  useEffect(() => {
+    const node = ref.current?.children[active] as HTMLElement;
+    if (node)
+      ref.current?.scrollTo({
+        top: node.offsetTop - ref.current.clientHeight * 0.42,
+        behavior: p.motion ? "smooth" : "instant",
+      });
+  }, [active, p.scale, p.motion]);
+  return (
+    <div
+      ref={ref}
+      className="lyrics"
+      style={{ fontSize: p.scale }}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={() => {
+        held.current = false;
+        timer.current = window.setTimeout(() => {
+          held.current = true;
+          set({ sheet: "Текст" });
+        }, 520);
+      }}
+      onPointerCancel={() => clearTimeout(timer.current)}
+      onPointerUp={() => clearTimeout(timer.current)}
+    >
+      {!lines?.length ? (
+        <small>{lines ? "Текст не найден" : "Загружаю текст…"}</small>
+      ) : (
+        lines.map(({ at, text }, i) => {
+          const d = active < 0 ? 0 : Math.abs(active - i),
+            current = i === active,
+            words = text.split(" "),
+            ratio =
+              (progress - at) /
+              Math.max(0.1, (lines[i + 1]?.at || t.duration) - at);
+          return (
+            <button
+              key={i}
+              style={{
+                opacity: d ? Math.max(0.1, 0.58 - d * 0.095) : 1,
+                filter:
+                  "blur(" +
+                  Math.min(3, d * (p.style === "Размытие" ? 1 : 0.45)) +
+                  "px)",
+                transform: d
+                  ? "none"
+                  : [
+                      "none",
+                      "scale(1.09)",
+                      "none",
+                      "scale(1.04)",
+                      "translateX(12px)",
+                    ][styles.indexOf(p.style)],
+                animation: current
+                  ? "line" + anim.indexOf(p.animation) + " .5s ease"
+                  : "",
+              }}
+              onClick={() => {
+                if (!held.current && at >= 0)
+                  player
+                    .getState()
+                    .setProgress(Math.max(0, at - p.offset / 1000));
+              }}
+            >
+              {p.words && current
+                ? words.map((w, j) => (
+                    <span
+                      key={j}
+                      style={{ opacity: j <= ratio * words.length ? 1 : 0.48 }}
+                    >
+                      {w}{" "}
+                    </span>
+                  ))
+                : text}
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+}
+function LyricConfig() {
+  const p = prefs(),
+    sheet = ui((s) => s.sheet);
+  return sheet === "Стиль" ? (
+    <>
+      <p>Стиль текста</p>
+      <Tabs items={styles} value={p.style} on={(style) => change({ style })} />
+      <p>Анимация</p>
+      <Tabs
+        items={anim}
+        value={p.animation}
+        on={(animation) => change({ animation })}
+      />
+      <button className="wide" onClick={back}>
+        Назад
+      </button>
+    </>
+  ) : (
+    <>
+      <Tabs
+        items={["По словам", "По строкам"]}
+        value={p.words ? "По словам" : "По строкам"}
+        on={(x) => change({ words: x === "По словам" })}
+      />
+      <label className="item panel">
+        Размер
+        <input
+          type="range"
+          min="16"
+          max="36"
+          value={p.scale}
+          onChange={(e) => change({ scale: +e.target.value })}
+        />
+        {p.scale}
+      </label>
+      <button className="item" onClick={() => set({ sheet: "Стиль" })}>
+        <span className="grow">
+          Стиль и анимация
+          <small>
+            {p.style}, {p.animation}
+          </small>
+        </span>
+        <ChevronRight />
+      </button>
+      <label className="item panel">
+        Смещение
+        <input
+          type="range"
+          min="-5000"
+          max="5000"
+          step="100"
+          value={p.offset}
+          onChange={(e) => change({ offset: +e.target.value })}
+        />
+        {p.offset} мс
+      </label>
+    </>
+  );
+}
+export function Mini({ t }: { t: Track }) {
+  const pos = player((s) => s.progress);
+  return (
+    <div className="mini pill">
+      <div
+        className="fill"
+        style={{ width: Math.min(100, (pos / (t.duration || 1)) * 100) + "%" }}
+      />
+      <button className="grow track" onClick={() => set({ full: true })}>
+        <Art round url={art(t)} />
+        <span className="grow cut">
+          {t.title}
+          <small>{t.artist}</small>
+        </span>
+      </button>
+      <button
+        className="add"
+        aria-label="Добавить"
+        onClick={() => set({ sheet: "Добавить", target: t })}
+      >
+        <Plus />
+      </button>
+      <Toggle />
+    </div>
+  );
+}
+export function Full({ t }: { t: Track }) {
+  const p = player(),
+    l = library(),
+    ctx = p.playbackContext,
+    lyrics = ui((s) => s.lyrics),
+    { fallback } = prefs(),
+    slots = useSlots();
+  const start = useRef<number[]>([]),
+    timer = useRef(0),
+    held = useRef(false);
+  const picture = (key: string) =>
+    slots[key] && (!fallback[key] || !art(t)) ? slots[key] : art(t);
+  const liked = l.isLiked(t.id);
+  const next = () => p.nextTrack();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <div
+      className="full"
+      onTouchStart={(e) => {
+        const touch = e.touches[0];
+        start.current = (e.target as Element).closest("input,.lyrics")
+          ? []
+          : [touch.clientX, touch.clientY];
+      }}
+      onTouchEnd={(e) => {
+        const touch = e.changedTouches[0],
+          x = touch.clientX - start.current[0],
+          y = touch.clientY - start.current[1];
+        if (y > 70 && y > Math.abs(x)) set({ full: false, lyrics: false });
+        else if (Math.abs(x) > 60 && Math.abs(x) > Math.abs(y))
+          x < 0 ? next() : p.prevTrack();
+      }}
+    >
+      <div
+        className="blur"
+        style={{ backgroundImage: 'url("' + picture("Фон плеера") + '")' }}
+      />
+      <div className="bar">
+        <button aria-label="Свернуть" className="circle clear" onClick={back}>
+          <ChevronDown />
+        </button>
+        <button
+          className="pill source"
+          onClick={() => set({ sheet: "Очередь" })}
+        >
+          <Art url={lyrics ? art(t) : ctx?.coverUrl || art(t)} />
+          <span className="cut">
+            {lyrics ? t.title : ctx?.title || "Очередь"}
+            {lyrics && <small>{t.artist}</small>}
+          </span>
+          {!lyrics && <b>{p.queue.length}</b>}
+        </button>
+        <button
+          className="circle clear"
+          aria-label="Меню"
+          onClick={() =>
+            set(lyrics ? { sheet: "Текст" } : { sheet: "Трек", target: t })
+          }
+        >
+          <MoreVertical />
+        </button>
+      </div>
+      {lyrics ? (
+        <Lyrics key={t.id} t={t} />
+      ) : (
+        <>
+          <div className="cover" key={t.id}>
+            <Art large url={picture("Обложка")} />
+          </div>
+          <div className="now">
+            <h2 className="cut">{t.title}</h2>
+            <button onClick={() => artist(t)}>{t.artist}</button>
+          </div>
+          <div>
+            <input
+              className="seek"
+              aria-label="Позиция"
+              type="range"
+              min="0"
+              max={t.duration || 1}
+              step=".1"
+              value={p.progress}
+              style={{
+                backgroundImage:
+                  slots["Ползунок"] && (!fallback["Ползунок"] || !art(t))
+                    ? 'url("' + slots["Ползунок"] + '")'
+                    : undefined,
+              }}
+              onChange={(e) => p.setProgress(+e.target.value)}
+            />
+            <div className="bar">
+              <small className="grow">{time(p.progress)}</small>
+              <small>{time(t.duration)}</small>
+            </div>
+          </div>
+          <div className="transport pill">
+            <button
+              aria-label="Повтор"
+              className={p.repeatMode === "off" ? "muted" : ""}
+              onClick={p.toggleRepeat}
+            >
+              {p.repeatMode === "one" ? <Repeat1 /> : <Repeat />}
+            </button>
+            <button aria-label="Предыдущий" onClick={p.prevTrack}>
+              <SkipBack fill="currentColor" />
+            </button>
+            <Toggle big />
+            <button aria-label="Следующий" onClick={next}>
+              <SkipForward fill="currentColor" />
+            </button>
+            <button
+              aria-label="Перемешать"
+              className={p.isShuffle ? "" : "muted"}
+              onClick={p.toggleShuffle}
+            >
+              <Shuffle />
+            </button>
+          </div>
+          <div className="bar">
+            <button
+              className="circle"
+              aria-label="Добавить"
+              onClick={() => set({ sheet: "Добавить", target: t })}
+            >
+              <Plus />
+            </button>
+            <button
+              className="circle"
+              aria-label="Любимые"
+              onClick={() => l.toggleLike(t)}
+            >
+              <Heart fill={liked ? "currentColor" : "none"} />
+            </button>
+            <span className="grow" />
+            <button
+              className="circle"
+              aria-label="Текст"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={() => {
+                held.current = false;
+                timer.current = window.setTimeout(() => {
+                  held.current = true;
+                  set({ sheet: "Текст" });
+                }, 500);
+              }}
+              onPointerUp={() => clearTimeout(timer.current)}
+              onPointerCancel={() => clearTimeout(timer.current)}
+              onClick={() => {
+                if (!held.current) set({ lyrics: true });
+              }}
+            >
+              <Type />
+            </button>
+            <button
+              className="circle"
+              aria-label="Звук"
+              onClick={() => set({ sheet: "Звук" })}
+            >
+              <SlidersHorizontal />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+function Sound() {
+  const p = player();
+  return (
+    <>
+      <h2>Звук</h2>
+      <label className="item">
+        Громкость
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step=".01"
+          value={p.volume}
+          onChange={(e) => p.setVolume(+e.target.value)}
+        />
+      </label>
+      {!isIOS &&
+        audioService.eqFrequencies.map((v, i) => (
+          <label className="item" key={i}>
+            {v} Гц
+            <input
+              type="range"
+              min="-12"
+              max="12"
+              value={p.eqBands[i]}
+              onChange={(e) => p.setEqBand(i, +e.target.value)}
+            />
+            {p.eqBands[i]}
+          </label>
+        ))}
+      <button className="wide" onClick={() => set({ sheet: "Текст" })}>
+        Настройки текста
+      </button>
+    </>
+  );
+}
+function TrackMenu({ t }: { t: Track }) {
+  const l = library(),
+    liked = l.isLiked(t.id),
+    saved = cache((s) => s.cachedTracks[t.id]),
+    current = player((s) => s.queue[s.currentTrackIndex]?.id === t.id);
+  return (
+    <>
+      <div
+        className="menuart"
+        style={{
+          backgroundImage:
+            'linear-gradient(transparent,var(--bg)),url("' + art(t) + '")',
+        }}
+      >
+        <h2>{t.title}</h2>
+        <small>{t.artist}</small>
+      </div>
+      <div className="pill actions">
+        <button
+          className="grow"
+          aria-label="Любимые"
+          onClick={() => l.toggleLike(t)}
+        >
+          <Heart fill={liked ? "currentColor" : "none"} />
+        </button>
+        <button
+          className="grow"
+          aria-label="Добавить"
+          onClick={() => set({ sheet: "Добавить" })}
+        >
+          <Plus />
+        </button>
+        <button
+          className="grow"
+          aria-label="Поделиться"
+          onClick={() =>
+            share(
+              t.artist +
+                " — " +
+                t.title +
+                (t.filePath.startsWith("yandex:")
+                  ? " https://music.yandex.ru/track/" + t.filePath.slice(7)
+                  : ""),
+            )
+          }
+        >
+          <Share2 />
+        </button>
+      </div>
+      {!current && (
+        <>
+          <button
+            className="item"
+            onClick={() => {
+              enqueue([t], true);
+              back();
+            }}
+          >
+            <ListPlus />
+            Следующим
+          </button>
+          <button
+            className="item"
+            onClick={() => {
+              enqueue([t]);
+              back();
+            }}
+          >
+            <ListEnd />В очередь
+          </button>
+        </>
+      )}
+      <button className="item" onClick={() => wave(t)}>
+        <AudioLines />
+        Волна по треку
+      </button>
+      <button className="item" onClick={() => artist(t)}>
+        <User />
+        Перейти к артисту<small className="grow cut">{t.artist}</small>
+      </button>
+      <button
+        className="item"
+        disabled={!!saved}
+        onClick={() => {
+          saveAudio([t]);
+          back();
+        }}
+      >
+        {saved ? <Check /> : <CloudDownload />}
+        {saved ? "В кэше" : "Кэшировать"}
+      </button>
+    </>
+  );
+}
+function Add({ t }: { t: Track }) {
+  const l = library();
+  return (
+    <div className="panel">
+      <button className="item" onClick={() => l.toggleLike(t)}>
+        <Heart fill={l.isLiked(t.id) ? "currentColor" : "none"} />
+        Любимые
+      </button>
+      <button className="item" onClick={() => newList([t])}>
+        <Plus />
+        Создать
+      </button>
+      {l.playlists
+        .slice()
+        .reverse()
+        .map((g) => {
+          const added = g.tracks.some((x) => x.id === t.id);
+          return (
+            <button
+              className="item"
+              key={g.id}
+              onClick={() =>
+                added
+                  ? l.removeTrackFromPlaylist(g.id, t.id)
+                  : l.addTrackToPlaylist(g.id, t)
+              }
+            >
+              <Art url={g.coverUrl || art(g.tracks[0])} />
+              <span className="grow">
+                {g.name}
+                <small>{g.tracks.length} тр.</small>
+              </span>
+              {added && <Check />}
+            </button>
+          );
+        })}
+    </div>
+  );
+}
+export function Sheets() {
+  const { sheet, target, shareText } = ui(),
+    queue = player((s) => s.queue),
+    i = player((s) => s.currentTrackIndex),
+    start = useRef(0);
+  if (!sheet || sheet === "Сортировка" || sheet === "Действия") return null;
+  return (
+    <div className="overlay" onClick={back}>
+      <section
+        role="dialog"
+        aria-label={sheet}
+        className="sheet"
+        key={sheet}
+        onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) =>
+          (start.current =
+            e.currentTarget.scrollTop <= 0 ? e.touches[0].clientY : Infinity)
+        }
+        onTouchEnd={(e) => {
+          if (e.changedTouches[0].clientY - start.current > 85) back();
+        }}
+      >
+        {sheet === "Очередь" && queue[i] && (
+          <>
+            <h2>Сейчас играет</h2>
+            <Row t={queue[i]} on={back} />
+            <h2>Далее</h2>
+            <Rows
+              ts={queue.slice(i + 1)}
+              title="Очередь"
+              on={(j) => {
+                player.getState().playTrack(i + j + 1);
+                back();
+              }}
+            />
+          </>
+        )}
+        {sheet === "Трек" && target && <TrackMenu t={target} />}
+        {sheet === "Добавить" && target && <Add t={target} />}
+        {sheet === "Создать" && <Create />}
+        {sheet === "Звук" && <Sound />}
+        {(sheet === "Текст" || sheet === "Стиль") && <LyricConfig />}
+        {sheet === "Поделиться" && (
+          <textarea
+            readOnly
+            value={shareText}
+            onFocus={(e) => e.target.select()}
+          />
+        )}
+        {(sheet === "Изображение" ||
+          sheet === "Загрузка" ||
+          sheet === "Выбор") && <MediaSheet />}
+      </section>
+    </div>
+  );
+}
