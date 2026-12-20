@@ -43,6 +43,7 @@ export const usePlayerStore = create<PlayerState>()(
       isHistoryDrawerOpen: false,
       setHistoryDrawerOpen: (open) => set({ isHistoryDrawerOpen: open }),
       
+      sound: {mode:'Default',custom:1,space:0,reverb:0},
       eqPreset: 'flat',
       eqBands: [0, 0, 0, 0, 0, 0],
       eqPreAmp: 0,
@@ -387,6 +388,7 @@ export const usePlayerStore = create<PlayerState>()(
         isShuffle: state.isShuffle, 
         repeatMode: state.repeatMode,
         miniPlayerStyle: state.miniPlayerStyle,
+        sound: state.sound,
         eqPreset: state.eqPreset,
         eqBands: state.eqBands,
         eqPreAmp: state.eqPreAmp,

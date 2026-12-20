@@ -1,3 +1,4 @@
+import { createSpace } from './space';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile, writeFile, mkdir } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
@@ -27,6 +28,8 @@ export class AudioService {
   private isFallingBack: boolean = false;
 
   // Equalizer & Audio Graph
+  private setSpace?: ReturnType<typeof createSpace>;
+  private ownedUrl?: string;
   private audioCtx: AudioContext | null = null;
   private source: MediaElementAudioSourceNode | null = null;
   private gainNode: GainNode | null = null;
@@ -51,7 +54,7 @@ export class AudioService {
     // Mobile user-gesture unlock for AudioContext
     if (typeof window !== 'undefined') {
       const unlockAudio = () => {
-        if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        if (this.audioCtx && this.audioCtx.state !== 'running') {
           this.audioCtx.resume().catch(() => {});
         }
       };
@@ -64,6 +67,10 @@ export class AudioService {
     // Инициализируем громкость с учетом кривой
     this.applyVolume(usePlayerStore.getState().volume ?? 1);
     
+    this.syncSound();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && usePlayerStore.getState().isPlaying) this.resumeAudioContext();
+    });
     // Подписываемся на события аудио
     this.audio.addEventListener('timeupdate', () => {
       const delta = this.audio.currentTime - this.lastPosition;
@@ -272,11 +279,7 @@ export class AudioService {
         this.applyVolume(state.volume);
       }
       
-      // Sync EQ
-      const hasCustomEq = state.eqBands.some(val => val !== 0) || state.eqPreAmp !== 0;
-      if (hasCustomEq) {
-        this.initEqualizer();
-      }
+      if (state.sound !== prevState.sound || state.eqBands !== prevState.eqBands || state.eqPreAmp !== prevState.eqPreAmp) this.syncSound();
       if (this.audioCtx) {
         if (state.eqBands !== prevState.eqBands) {
           state.eqBands.forEach((val, i) => this.setEqBand(i, val));
@@ -406,12 +409,17 @@ export class AudioService {
     }
   }
 
-  public initEqualizer() {
-    // CRITICAL iOS FIX: On iOS WebKit, routing an HTMLAudioElement through AudioContext
-    // (createMediaElementSource) causes the entire audio pipeline to freeze when the screen locks or app backgrounds,
-    // because iOS suspends Web Audio rendering threads. We use the direct native media pipeline on iOS.
-    if (isIOS) return;
+  private syncSound() {
+    const {sound,eqBands,eqPreAmp}=usePlayerStore.getState();
+    const rate=sound.mode==='Slowed'?0.5:sound.mode==='Speed'?1.5:sound.mode==='Своя'?sound.custom:1;
+    if (this.audio.defaultPlaybackRate !== rate) this.audio.defaultPlaybackRate = rate;
+    if (this.audio.playbackRate !== rate) this.audio.playbackRate = rate;
+    // Keep the native pipeline until a processing effect is actually requested.
+    if(sound.space || sound.reverb || eqBands.some(Boolean) || eqPreAmp) this.initEqualizer();
+    this.setSpace?.(sound.space,sound.reverb);
+  }
 
+  public initEqualizer() {
     if (this.audioCtx) {
       this.resumeAudioContext();
       return;
@@ -475,10 +483,17 @@ export class AudioService {
       antiClipLimiter.attack.value = 0.001;   // 1ms peak catch
       antiClipLimiter.release.value = 0.04;   // 40ms fast transparent release
 
-      lastNode.connect(this.volumeNode);
+      this.setSpace=createSpace(this.audioCtx,lastNode,this.volumeNode);
       this.volumeNode.connect(antiClipLimiter);
       antiClipLimiter.connect(this.audioCtx.destination);
     } catch (e) {
+      // Keep direct playback if the WebView lacks an effects node.
+      if (this.source && this.audioCtx) {
+        this.source.disconnect();
+        this.source.connect(this.audioCtx.destination);
+        this.volumeNode = null;
+        this.applyVolume(usePlayerStore.getState().volume);
+      }
       console.error('Equalizer initialization failed:', e);
     }
   }
@@ -504,18 +519,16 @@ export class AudioService {
   }
 
   public setEqBand(index: number, gainDb: number) {
-    if (isIOS) return;
     if (!this.audioCtx) {
       this.initEqualizer();
     }
     this.resumeAudioContext();
     if (this.eqBands[index]) {
-      this.eqBands[index].gain.value = gainDb;
+      this.eqBands[index].gain.setTargetAtTime(gainDb, this.audioCtx!.currentTime, .015);
     }
   }
 
   public setPreAmp(gainDb: number) {
-    if (isIOS) return;
     if (!this.audioCtx) {
       this.initEqualizer();
     }
@@ -538,7 +551,7 @@ export class AudioService {
   }
 
   public resumeAudioContext() {
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+    if (this.audioCtx && this.audioCtx.state !== 'running') {
       this.audioCtx.resume().catch(() => {});
     }
   }
@@ -823,21 +836,9 @@ export class AudioService {
       this.audio.removeAttribute('crossorigin');
       this.audio.crossOrigin = null;
 
-      if (fallbackUrl.startsWith('local:')) {
-        const actualPath = fallbackUrl.substring(6);
-        if (!isIOS && isMobile) {
-          try {
-            const fileData = await readFile(actualPath);
-            const blob = new Blob([fileData], { type: 'audio/mpeg' });
-            this.audio.src = URL.createObjectURL(blob);
-          } catch {
-            this.audio.src = convertFileSrc(actualPath);
-          }
-        } else {
-          this.audio.src = convertFileSrc(actualPath);
-        }
-      } else {
-        this.audio.src = fallbackUrl;
+      if (!(await this.assignSource(fallbackUrl, this.currentLoadId))) {
+        this.isFallingBack = false;
+        return false;
       }
 
       if (curTime > 0) {
@@ -861,6 +862,30 @@ export class AudioService {
       this.isFallingBack = false;
       return false;
     }
+  }
+
+  // A cross-origin media element can play directly but feeds silence into Web Audio.
+  private async assignSource(path:string,loadId:number) {
+    const file=path.replace(/^local:/,'');
+    const remote=/^https?:/i.test(file);
+    let src=remote || file.startsWith('blob:') ? file : convertFileSrc(file);
+    let owned:string|undefined;
+    if (isMobile && !file.startsWith('blob:')) {
+      try {
+        const bytes=remote ? new Uint8Array(await invoke<number[]>('download_audio_temp',{url:file})) : await readFile(file);
+        if(loadId!==this.currentLoadId) return false;
+        owned=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+        src=owned;
+      } catch {
+        // Fall back to the original source if the file is outside the app's cache.
+      }
+    }
+    if(loadId!==this.currentLoadId) return false;
+    this.audio.crossOrigin = null;
+    this.audio.src=src;
+    if(this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+    this.ownedUrl=owned;
+    return true;
   }
 
   private async _loadTrack(track: Track, play: boolean, isResume: boolean = false) {
@@ -906,17 +931,7 @@ export class AudioService {
       if (loadId !== this.currentLoadId) return;
       this.audio.removeAttribute('crossorigin');
       this.audio.crossOrigin = null;
-      if (!isIOS && isMobile) {
-        try {
-          const fileData = await readFile(cachedLocalPath);
-          const blob = new Blob([fileData], { type: 'audio/mpeg' });
-          this.audio.src = URL.createObjectURL(blob);
-        } catch {
-          this.audio.src = convertFileSrc(cachedLocalPath);
-        }
-      } else {
-        this.audio.src = convertFileSrc(cachedLocalPath);
-      }
+      if (!await this.assignSource(cachedLocalPath,loadId)) return;
     } else if (isYandex) {
       try {
         const yaToken = localStorage.getItem('yandex_access_token');
@@ -952,22 +967,7 @@ export class AudioService {
         
         this.audio.removeAttribute('crossorigin');
         this.audio.crossOrigin = null;
-        if (audioUrl.startsWith('local:')) {
-          const actualPath = audioUrl.substring(6);
-          if (!isIOS && isMobile) {
-            try {
-              const fileData = await readFile(actualPath);
-              const blob = new Blob([fileData], { type: 'audio/mpeg' });
-              this.audio.src = URL.createObjectURL(blob);
-            } catch {
-              this.audio.src = convertFileSrc(actualPath);
-            }
-          } else {
-            this.audio.src = convertFileSrc(actualPath);
-          }
-        } else {
-          this.audio.src = audioUrl;
-        }
+        if (!await this.assignSource(audioUrl,loadId)) return;
         const timestamp = new Date().toISOString();
         if (yaToken) {
           invoke('yandex_api_post', {
@@ -983,38 +983,10 @@ export class AudioService {
         }
         return;
       }
-    } else if (track.filePath.startsWith('http') || track.filePath.startsWith('blob:')) {
-      if (loadId !== this.currentLoadId) return;
-      this.audio.removeAttribute('crossorigin');
-      this.audio.crossOrigin = null;
-      if (!isIOS && isMobile && track.filePath.startsWith('http')) {
-        try {
-          const bytes = await invoke<number[]>('download_audio_temp', { url: track.filePath });
-          const blob = new Blob([new Uint8Array(bytes)], { type: 'audio/mpeg' });
-          this.audio.src = URL.createObjectURL(blob);
-        } catch {
-          this.audio.src = track.filePath;
-        }
-      } else {
-        this.audio.src = track.filePath;
-      }
     } else {
-      if (loadId !== this.currentLoadId) return;
-      this.audio.removeAttribute('crossorigin');
-      this.audio.crossOrigin = null;
-      if (!isIOS && isMobile) {
-        try {
-          const fileData = await readFile(track.filePath);
-          const blob = new Blob([fileData], { type: 'audio/mpeg' });
-          this.audio.src = URL.createObjectURL(blob);
-        } catch {
-          this.audio.src = convertFileSrc(track.filePath);
-        }
-      } else {
-        this.audio.src = convertFileSrc(track.filePath);
-      }
+      if (!await this.assignSource(track.filePath,loadId)) return;
     }
-    
+
     // Final check before playback
     if (loadId !== this.currentLoadId) return;
     const currentStoreTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];

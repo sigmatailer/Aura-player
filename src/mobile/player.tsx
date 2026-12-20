@@ -19,7 +19,7 @@ import {
   Check,
   AudioLines,
 } from "lucide-react";
-import { audioService, isIOS } from "../services/AudioService";
+import { Sound } from "./Sound";
 import {
   api,
   search,
@@ -590,42 +590,6 @@ export function Full({ t }: { t: Track }) {
         </>
       )}
     </div>
-  );
-}
-function Sound() {
-  const p = player();
-  return (
-    <>
-      <h2>Звук</h2>
-      <label className="item">
-        Громкость
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step=".01"
-          value={p.volume}
-          onChange={(e) => p.setVolume(+e.target.value)}
-        />
-      </label>
-      {!isIOS &&
-        audioService.eqFrequencies.map((v, i) => (
-          <label className="item" key={i}>
-            {v} Гц
-            <input
-              type="range"
-              min="-12"
-              max="12"
-              value={p.eqBands[i]}
-              onChange={(e) => p.setEqBand(i, +e.target.value)}
-            />
-            {p.eqBands[i]}
-          </label>
-        ))}
-      <button className="wide" onClick={() => set({ sheet: "Текст" })}>
-        Настройки текста
-      </button>
-    </>
   );
 }
 function TrackMenu({ t }: { t: Track }) {

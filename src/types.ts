@@ -43,6 +43,7 @@ export interface PlayerState {
   isHistoryDrawerOpen: boolean;
   setHistoryDrawerOpen: (open: boolean) => void;
 
+  sound: { mode:string; custom:number; space:number; reverb:number };
   // EQ
   eqPreset: string;
   eqBands: number[]; // e.g. [0, 0, 0, 0, 0, 0] for 6 bands

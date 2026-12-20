@@ -112,11 +112,12 @@ export default function App() {
     0,
     tabs.findIndex((x) => x === stack[0]),
   );
-  const shrink =
-    compact &&
-    (tab >= 0 || typeof route === "object") &&
-    p.nav === "Плавающие" &&
-    !!t;
+  const pinned =
+    typeof route === "object" &&
+    (route.artist ||
+      (route.id && route.id !== "cache") ||
+      route.remote?.includes("/playlists/"));
+  const shrink = compact && !pinned && p.nav === "Плавающие" && !!t;
   const nav = (i: number, side = false) => {
     const Icon = icons[i];
     return (
@@ -144,6 +145,7 @@ export default function App() {
         ref={main}
         className={full || sheet ? "locked" : ""}
         onScroll={(e) => {
+          if (pinned) return;
           const el = e.currentTarget;
           const y = Math.max(
             0,
@@ -181,9 +183,9 @@ export default function App() {
         !sheet &&
         (tab >= 0 || typeof route === "object") && (
           <footer data-tabs={tab >= 0} className={shrink ? "compact" : ""}>
-            {t && nav(active, true)}
+            {!pinned && t && nav(active, true)}
             {t && <Mini t={t} />}
-            {t && nav(active === 2 ? 0 : 2, true)}
+            {!pinned && t && nav(active === 2 ? 0 : 2, true)}
             {tab >= 0 && (
               <nav className="pill" aria-hidden={shrink}>
                 {tabs.map((_, i) => nav(i))}

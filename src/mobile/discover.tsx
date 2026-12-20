@@ -11,7 +11,6 @@ import {
   ListVideo,
   Check,
   ChevronLeft,
-  AudioLines,
 } from "lucide-react";
 import {
   api,
@@ -390,13 +389,6 @@ export function Find() {
             }}
             submit={() => remember()}
           />
-          <button
-            className="circle"
-            aria-label="Музыкальный сервис"
-            onClick={() => go("Аккаунт")}
-          >
-            <AudioLines />
-          </button>
         </div>
         <Tabs
           items={["Всё", "Треки", "Альбомы", "Артисты", "Плейлисты"]}
