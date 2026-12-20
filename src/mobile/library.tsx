@@ -101,13 +101,9 @@ export function Collection() {
   ];
   if (l.downloadedTracks.length)
     lists.push({ name: "На устройстве", tracks: l.downloadedTracks });
-  const tabs = ["Все", "Плейлисты", "Альбомы", "Исполнители"];
+  const tabs = ["Все", "Плейлисты"];
   const result = (
-    tab === "Все"
-      ? [...lists, ...groups(false), ...groups(true)]
-      : tab === "Плейлисты"
-        ? lists
-        : groups(tab === "Исполнители")
+    tab === "Все" ? [...lists, ...groups(false), ...groups(true)] : lists
   ).filter((x) => x.name.toLowerCase().includes(q.toLowerCase()));
   if (az) result.sort((a, b) => a.name.localeCompare(b.name, "ru"));
   return (

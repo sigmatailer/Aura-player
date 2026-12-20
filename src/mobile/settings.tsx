@@ -1,3 +1,4 @@
+import { ProfileMedia } from "../components/ProfileMedia";
 import {
   AvatarFrame,
   BannerDecor,
@@ -66,15 +67,10 @@ function ProfileCard({
   edit?: boolean;
 }) {
   return (
-    <div
-      className="profile panel"
-      style={{
-        backgroundImage:
-          'linear-gradient(transparent,var(--surface)),url("' +
-          (u?.banner || u?.bgUrl || "") +
-          '")',
-      }}
-    >
+    <div className="profile panel">
+      {(u?.banner || u?.bgUrl) && (
+        <ProfileMedia className="profile-art" src={u.banner || u.bgUrl!} />
+      )}
       <div className="bar">
         <BannerDecor decor={u?.decor?.banner} />
         <span className="portrait">
@@ -212,10 +208,25 @@ export function Settings() {
   );
 }
 export function Profile() {
-  const [u, edit] = useState<CloudUser>(auth.getState().user!),
+  const account = auth((s) => s.user);
+  const [u, edit] = useState<CloudUser>(account!),
     [saving, busy] = useState(false);
   const [owned, inventory] = useState<DecorSnapshot[]>([]);
   const [changed, equip] = useState(false);
+  const [initial, setInitial] = useState(account);
+  useEffect(() => {
+    if (!account || !initial || account.id !== initial.id) return;
+    edit((draft) => ({
+      ...draft,
+      ...Object.fromEntries(
+        Object.entries(account).filter(
+          ([key]) =>
+            draft[key as keyof CloudUser] === initial[key as keyof CloudUser],
+        ),
+      ),
+    }));
+    setInitial(account);
+  }, [account]);
   useEffect(() => {
     if (!u) return;
     cloud.pb

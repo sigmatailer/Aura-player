@@ -16,7 +16,6 @@ import {
   Type,
   ListEnd,
   ListPlus,
-  User,
   Check,
   AudioLines,
 } from "lucide-react";
@@ -154,14 +153,21 @@ function Lyrics({ t }: { t: Track }) {
               (progress - at) /
               Math.max(0.1, (lines[i + 1]?.at || t.duration) - at);
           return (
-            <button
+            <div
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.currentTarget.click();
+                }
+              }}
+              onMouseDown={(e) => e.preventDefault()}
               key={i}
               style={{
                 opacity: d ? Math.max(0.1, 0.58 - d * 0.095) : 1,
-                filter:
-                  "blur(" +
-                  Math.min(3, d * (p.style === "Размытие" ? 1 : 0.45)) +
-                  "px)",
+                textShadow:
+                  p.style === "Размытие" && d ? "0 0 5px currentColor" : "none",
                 transform: d
                   ? "none"
                   : [
@@ -194,7 +200,7 @@ function Lyrics({ t }: { t: Track }) {
                     </span>
                   ))
                 : text}
-            </button>
+            </div>
           );
         })
       )}
@@ -291,13 +297,13 @@ function useDismiss(close: () => void, horizontal?: (dx: number) => void) {
     timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   function restore(el: HTMLElement, exit = false) {
-    el.style.transition = "transform .28s cubic-bezier(.2,.8,.2,1)";
+    el.style.transition = "transform .34s cubic-bezier(.22,.75,.22,1)";
     el.style.transform = exit ? "translateY(105dvh)" : "";
     if (exit) {
       el.style.pointerEvents = "none";
       timer.current = window.setTimeout(
         close,
-        document.documentElement.classList.contains("still") ? 0 : 280,
+        document.documentElement.classList.contains("still") ? 0 : 340,
       );
     }
     origin.current = [];
@@ -315,9 +321,10 @@ function useDismiss(close: () => void, horizontal?: (dx: number) => void) {
       const el = e.currentTarget,
         t = e.touches[0],
         dy = t.clientY - origin.current[1];
-      if (dy > 0 && dy > Math.abs(t.clientX - origin.current[0])) {
+      if (dy <= 0 && origin.current.length) el.style.transform = "";
+      else if (dy > 0 && dy > Math.abs(t.clientX - origin.current[0])) {
         el.style.transition = "none";
-        el.style.transform = "translateY(" + dy + "px)";
+        el.style.transform = "translate3d(0," + dy + "px,0)";
       }
     },
     onTouchCancel(e: React.TouchEvent<HTMLElement>) {
@@ -375,9 +382,11 @@ export function Full({ t }: { t: Track }) {
   const next = () => p.nextTrack();
   const upcoming =
     p.repeatMode === "one"
-      ? t : p.isShuffle ? undefined
-      : p.queue[p.currentTrackIndex + 1] ||
-        (p.repeatMode === "all" ? p.queue[0] : undefined);
+      ? t
+      : p.isShuffle
+        ? undefined
+        : p.queue[p.currentTrackIndex + 1] ||
+          (p.repeatMode === "all" ? p.queue[0] : undefined);
   const dismiss = useDismiss(
     () => set({ full: false, lyrics: false }),
     (dx) => (dx < 0 ? next() : p.prevTrack()),
@@ -425,7 +434,7 @@ export function Full({ t }: { t: Track }) {
             <h2 className="cut">{t.title}</h2>
             <button onClick={() => artist(t)}>
               <ArtistPhoto key={t.id} t={t} />
-              {t.artist}
+              <span className="cut">{t.artist}</span>
             </button>
           </div>
           <div>
@@ -455,7 +464,12 @@ export function Full({ t }: { t: Track }) {
               >
                 {upcoming && <Art url={art(upcoming)} />}
                 <span className="cut">
-                  Далее{upcoming ? ": " + upcoming.title : p.isShuffle ? " · Вперемешку" : " · Очередь"}
+                  Далее
+                  {upcoming
+                    ? ": " + upcoming.title
+                    : p.isShuffle
+                      ? " · Вперемешку"
+                      : " · Очередь"}
                 </span>
               </button>
               <small className="grow">{time(t.duration)}</small>
@@ -649,7 +663,7 @@ function TrackMenu({ t }: { t: Track }) {
         Волна по треку
       </button>
       <button className="item" onClick={() => artist(t)}>
-        <User />
+        <ArtistPhoto key={t.id} t={t} />
         Перейти к артисту<small className="grow cut">{t.artist}</small>
       </button>
       <button

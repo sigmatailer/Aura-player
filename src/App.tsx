@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Welcome } from "./mobile/welcome";
 import { auth } from "./mobile/core";
 import { useMobileSync } from "./mobile/events";
@@ -47,12 +47,12 @@ const pages = {
   Кастомизация: Customize,
   Импорт: ImportList,
 };
-function Screen({ route }: { route: Route }) {
+const Screen = memo(function Screen({ route }: { route: Route }) {
   if (typeof route === "object")
     return route.artist ? <Artist g={route} /> : <Playlist g={route} />;
   const View = pages[route];
   return <View />;
-}
+});
 export default function App() {
   useAppearance();
   useMobileSync();
@@ -144,7 +144,8 @@ export default function App() {
         onScroll={(e) => {
           const y = e.currentTarget.scrollTop;
           if (Math.abs(y - previous.current) > 12 || y < 5) {
-            set({ compact: y > 62 && y > previous.current });
+            const next = y > 62 && y > previous.current;
+            if (next !== compact) set({ compact: next });
             previous.current = y;
           }
         }}
@@ -171,7 +172,9 @@ export default function App() {
             {t && <Mini t={t} />}
             {shrink && nav(active === 2 ? 0 : 2)}
             {tab >= 0 && (
-              <nav className="pill">{tabs.map((_, i) => nav(i))}</nav>
+              <nav className="pill" style={{ ["--page" as string]: active }}>
+                {tabs.map((_, i) => nav(i))}
+              </nav>
             )}
           </footer>
         )}

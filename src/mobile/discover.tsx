@@ -43,21 +43,21 @@ import { totalsFromEvents } from "../utils/listeningTotals";
 
 export function Dots({ seed = 0 }: { seed?: number }) {
   const ref = useRef<HTMLCanvasElement>(null),
-    motion = prefs((s) => s.motion);
+    enabled = prefs((s) => s.motion),
+    covered = ui((s) => s.full || !!s.sheet),
+    motion = enabled && !covered;
   useEffect(() => {
     const c = ref.current!,
       ctx = c.getContext("2d")!;
     let frame = 0,
-      last = -100,
       visible = true;
     const draw = (ms: number) => {
       if (!visible) return;
       if (!seed && motion) frame = requestAnimationFrame(draw);
-      if (ms - last < 42) return;
-      last = ms;
+
       const w = c.clientWidth,
         h = c.clientHeight,
-        d = Math.min(devicePixelRatio, 2),
+        d = Math.min(devicePixelRatio, 1.5),
         gap = seed ? 4 : 5.6;
       if (!w || !h) return;
       if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) {
@@ -69,17 +69,19 @@ export function Dots({ seed = 0 }: { seed?: number }) {
       ctx.fillStyle = getComputedStyle(c).color;
       const t = seed ? seed * 2 : ms / 1850;
       ctx.beginPath();
-      for (let j = 0; j < h / gap; j++)
+      for (let j = 0; j < h / gap; j++) {
+        const y = (j * gap) / h,
+          edge = Math.pow(Math.max(0, Math.sin(y * Math.PI)), 0.72),
+          phase = Math.sin(y * 5 - t) + t;
         for (let i = 0; i < w / gap; i++) {
           const x = (i * gap) / w,
-            y = (j * gap) / h,
-            u = 6 * x + Math.sin(y * 5 - t) + t,
+            u = 6 * x + phase,
             v = 5 * y + Math.cos(5 * x + t * 0.5);
           const shape =
             Math.sin(u + v * 0.65) +
             0.72 * Math.cos(v * 1.7 - t) +
             0.54 * Math.sin(u * 1.6 - v * 1.1 + t);
-          const edge = Math.pow(Math.max(0, Math.sin(y * Math.PI)), 0.72);
+
           const r =
             gap *
             0.48 *
@@ -92,17 +94,17 @@ export function Dots({ seed = 0 }: { seed?: number }) {
             ctx.arc(a, b, r, 0, Math.PI * 2);
           }
         }
+      }
       ctx.fill();
     };
     const obs = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting;
       cancelAnimationFrame(frame);
-      last = -100;
+
       if (visible) draw(performance.now());
     });
     obs.observe(c);
     const resize = new ResizeObserver(() => {
-      last = -100;
       cancelAnimationFrame(frame);
       draw(performance.now());
     });

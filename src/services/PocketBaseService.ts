@@ -1,3 +1,4 @@
+import {FavoriteSync} from './FavoriteSync';
 import PocketBase from 'pocketbase';
 import { useAuthStore, CloudUser } from '../store/useAuthStore';
 import { useFriendsStore } from '../store/useFriendsStore';
@@ -83,7 +84,7 @@ class PocketBaseService {
   private unsubscribeHistory: (() => void) | null = null;
   private unsubscribeForYou: (() => void) | null = null;
   private unsubscribeFriendRequests: (() => void) | null = null;
-  private isSyncingFavorites: boolean = false;
+  private favorites = new FavoriteSync(() => this.pb, () => this.getUserId());
   private isSyncingPlaylists: boolean = false;
   private isSyncingHistory: boolean = false;
   private isSyncingForYou: boolean = false;
@@ -116,56 +117,41 @@ class PocketBaseService {
     } catch {}
   }
 
-  public async saveCloudCustomization(userId: string, data: Record<string, any>) {
-    if (!userId || !this.isLoggedIn()) return;
-    try {
-      const existing = await this.pb.collection('playlists').getList(1, 1, {
-        requestKey: null, filter: `user = "${userId}" && name = "__aura_user_profile__"`
-      });
-      let currentData: Record<string, any> = {};
-      if (existing.items.length > 0 && existing.items[0].tracks_json) {
-        const tj = existing.items[0].tracks_json;
-        currentData = (typeof tj === 'object' && !Array.isArray(tj)) ? tj : (Array.isArray(tj) && tj.length > 0 && typeof tj[0] === 'object' ? tj[0] : {});
-      }
-      const mergedData = { ...currentData, ...data };
-      if (existing.items.length > 0) {
-        await this.pb.collection('playlists').update(existing.items[0].id, {
-          tracks_json: mergedData
-        });
-      } else {
-        await this.pb.collection('playlists').create({
-          user: userId,
-          name: '__aura_user_profile__',
-          tracks_json: mergedData,
-          cover_url: ''
-        });
-      }
-      this.cloudCustomizationCache.set(userId, { data: mergedData, timestamp: Date.now() });
-    } catch (err) {
-      throw err;
+
+  private async profileRows(userId:string) {
+    const rows = await this.pb.collection('playlists').getFullList({
+      filter:this.pb.filter('user = {:id} && name = "__aura_user_profile__"',{id:userId}),
+      fields:'id,tracks_json', sort:'-updated,-created',requestKey:null
+    });
+    const data:Record<string,any>=Object.create(null);
+    for(const row of [...rows].reverse()){
+      const fields=Array.isArray(row.tracks_json)?row.tracks_json[0]:row.tracks_json;
+      if(fields && typeof fields==='object')Object.assign(data,fields);
     }
+    return {row:rows[0],data};
   }
 
-  public async getCloudCustomization(userId: string, fresh = false): Promise<Record<string, any> | null> {
-    if (!userId) return null;
-    const cached = this.cloudCustomizationCache.get(userId);
-    if (!fresh && cached && Date.now() - cached.timestamp < 30000) {
-      return cached.data;
-    }
-    try {
-      const res = await this.pb.collection('playlists').getList(1, 1, {
-        requestKey: null, filter: `user = "${userId}" && name = "__aura_user_profile__"`
-      });
-      if (res.items.length > 0) {
-        const tj = res.items[0].tracks_json;
-        const data = (typeof tj === 'object' && !Array.isArray(tj)) ? tj : (Array.isArray(tj) && tj.length > 0 && typeof tj[0] === 'object' ? tj[0] : {});
-        this.cloudCustomizationCache.set(userId, { data, timestamp: Date.now() });
-        return data;
-      }
-    } catch (err) {
-      if (fresh) throw err;
-    }
-    return null;
+  public async saveCloudCustomization(userId:string,fields:Record<string,any>){
+    if (!userId || userId!==this.getUserId()) return;
+    const {row,data}=await this.profileRows(userId);
+    if(userId!==this.getUserId())return;
+    const tracks_json={...data,...fields};
+    const api=this.pb.collection('playlists');
+    if(row)await api.update(row.id,{tracks_json},{requestKey:null});
+    else await api.create({user:userId,name:'__aura_user_profile__',tracks_json,cover_url:''},{requestKey:null});
+    this.cloudCustomizationCache.set(userId,{data:tracks_json,timestamp:Date.now()});
+  }
+
+  public async getCloudCustomization(userId:string,fresh=false):Promise<Record<string,any>|null>{
+    if(!userId)return null;
+    const cached=this.cloudCustomizationCache.get(userId);
+    if(!fresh&&cached&&Date.now()-cached.timestamp<30000)return cached.data;
+    try{
+      const {row,data}=await this.profileRows(userId);
+      if(!row)return null;
+      this.cloudCustomizationCache.set(userId,{data,timestamp:Date.now()});
+      return data;
+    }catch(err){if(fresh)throw err;return null}
   }
 
   public formatUserRecord(record: any): CloudUser {
@@ -323,6 +309,11 @@ class PocketBaseService {
     }
 
     // Register collection store sync listener
+    // Recover missed realtime notifications and offline changes.
+    setInterval(() => {
+      if (!document.hidden && this.isLoggedIn()) this.favorites.schedule();
+    }, 45000);
+    window.addEventListener('online', () => this.favorites.schedule());
     setCollectionSyncListener({
       onTrackLiked: (track, isLiked) => this.onTrackLiked(track, isLiked),
       onPlaylistModified: (playlist) => this.onPlaylistModified(playlist),
@@ -1169,7 +1160,7 @@ class PocketBaseService {
         window.dispatchEvent(new CustomEvent('aura-friends-changed'));
       }
       useAuthStore.getState().setLastSyncTime(Date.now());
-      useAuthStore.getState().setSyncStatus('Синхронизировано');
+      useAuthStore.getState().setSyncStatus(this.favorites.failed ? 'Любимые ожидают синхронизации' : 'Синхронизировано');
     } catch (err) {
       console.error('PocketBase sync error:', err);
       useAuthStore.getState().setSyncStatus('Ошибка синхронизации');
@@ -1178,137 +1169,10 @@ class PocketBaseService {
     }
   }
 
-  public async syncFavorites() {
-    const userId = this.getUserId();
-    if (!userId || this.isSyncingFavorites) return;
-    this.isSyncingFavorites = true;
+  public syncFavorites() { return this.favorites.sync(); }
 
-    try {
-      const records = await this.pb.collection('favorites').getFullList({
-        filter: `user = "${userId}"`,
-        requestKey: null
-      });
-
-      const serverTracks: Track[] = records.map(r => ({
-        id: r.track_id,
-        title: r.title,
-        artist: r.artist,
-        album: r.album || '',
-        duration: r.duration || 0,
-        originalCoverUrl: r.cover_url || null,
-        customCoverPath: null,
-        filePath: r.file_path || ''
-      }));
-
-      const collectionStore = useCollectionStore.getState();
-      const localLiked = collectionStore.likedTracks;
-      const serverMap = new Map(serverTracks.map(t => [t.id, t]));
-
-      const favSyncKey = `aura_synced_favs_${userId}`;
-      const previouslySynced = new Set<string>(
-        JSON.parse(localStorage.getItem(favSyncKey) || '[]')
-      );
-
-      // Only detect tracks deleted on other devices if the server actually returned tracks
-      const deletedRemotely = new Set<string>();
-      if (previouslySynced.size > 0 && serverTracks.length > 0) {
-        for (const id of previouslySynced) {
-          if (!serverMap.has(id)) {
-            deletedRemotely.add(id);
-          }
-        }
-      }
-
-      // 1. Upload local favorites that are NOT on server and NOT deleted remotely
-      for (const track of localLiked) {
-        if (deletedRemotely.has(track.id)) continue;
-        if (!serverMap.has(track.id)) {
-          try {
-            await this.pb.collection('favorites').create({
-              user: userId,
-              track_id: track.id,
-              title: track.title,
-              artist: track.artist,
-              album: track.album || '',
-              cover_url: track.originalCoverUrl || '',
-              duration: track.duration || 0,
-              file_path: track.filePath || ''
-            }, { requestKey: null });
-            serverMap.set(track.id, track);
-          } catch (e) {
-            console.warn('Failed to upload favorite to cloud:', e);
-          }
-        }
-      }
-
-      // 2. Keep local tracks that were not deleted remotely, and merge in server tracks
-      const filteredLocal = localLiked.filter(t => !deletedRemotely.has(t.id));
-      const filteredLocalMap = new Map(filteredLocal.map(t => [t.id, t]));
-      const merged: Track[] = [...filteredLocal];
-      for (const track of serverTracks) {
-        if (!filteredLocalMap.has(track.id)) {
-          merged.push(track);
-        }
-      }
-
-      if (merged.length !== localLiked.length || merged.some((t, i) => localLiked[i]?.id !== t.id)) {
-        this.isInternalSync = true;
-        collectionStore.reorderLikedTracks(merged);
-        this.isInternalSync = false;
-      }
-
-      // Save state of synced IDs
-      localStorage.setItem(favSyncKey, JSON.stringify(Array.from(serverMap.keys())));
-    } catch (err) {
-      console.error('syncFavorites error:', err);
-    } finally {
-      this.isSyncingFavorites = false;
-    }
-  }
-
-  public async onTrackLiked(track: Track, isLiked: boolean) {
-    const userId = this.getUserId();
-    if (!userId || this.isInternalSync || this.isSyncingFavorites) return;
-
-    const favSyncKey = `aura_synced_favs_${userId}`;
-    const synced = new Set<string>(JSON.parse(localStorage.getItem(favSyncKey) || '[]'));
-
-    try {
-      if (isLiked) {
-        synced.add(track.id);
-        localStorage.setItem(favSyncKey, JSON.stringify(Array.from(synced)));
-
-        const existing = await this.pb.collection('favorites').getList(1, 1, {
-          filter: `user = "${userId}" && track_id = "${track.id}"`,
-          requestKey: null
-        });
-        if (existing.totalItems === 0) {
-          await this.pb.collection('favorites').create({
-            user: userId,
-            track_id: track.id,
-            title: track.title,
-            artist: track.artist,
-            album: track.album || '',
-            cover_url: track.originalCoverUrl || '',
-            duration: track.duration || 0,
-            file_path: track.filePath || ''
-          }, { requestKey: null });
-        }
-      } else {
-        synced.delete(track.id);
-        localStorage.setItem(favSyncKey, JSON.stringify(Array.from(synced)));
-
-        const existing = await this.pb.collection('favorites').getList(1, 1, {
-          filter: `user = "${userId}" && track_id = "${track.id}"`,
-          requestKey: null
-        });
-        if (existing.items.length > 0) {
-          await this.pb.collection('favorites').delete(existing.items[0].id, { requestKey: null });
-        }
-      }
-    } catch (err) {
-      console.warn('onTrackLiked sync error:', err);
-    }
+  public onTrackLiked(track: Track, isLiked: boolean) {
+    this.favorites.change(track, isLiked);
   }
 
   public async syncPlaylists() {
@@ -1741,35 +1605,7 @@ class PocketBaseService {
 
       // 1. Subscribe to favorites
       this.pb.collection('favorites').subscribe('*', (e) => {
-        if (this.isSyncingFavorites || this.isInternalSync) return;
-        if (!e.record || e.record.user !== userId) return;
-
-        const collectionStore = useCollectionStore.getState();
-        if (e.action === 'create') {
-          const newTrack: Track = {
-            id: e.record.track_id,
-            title: e.record.title,
-            artist: e.record.artist,
-            album: e.record.album || '',
-            duration: e.record.duration || 0,
-            originalCoverUrl: e.record.cover_url || null,
-            customCoverPath: null,
-            filePath: e.record.file_path || ''
-          };
-          if (!collectionStore.isLiked(newTrack.id)) {
-            this.isInternalSync = true;
-            collectionStore.reorderLikedTracks([newTrack, ...collectionStore.likedTracks]);
-            this.isInternalSync = false;
-          }
-        } else if (e.action === 'delete') {
-          const trackId = e.record.track_id;
-          if (trackId && collectionStore.isLiked(trackId)) {
-            this.isInternalSync = true;
-            const filtered = collectionStore.likedTracks.filter(t => t.id !== trackId);
-            collectionStore.reorderLikedTracks(filtered);
-            this.isInternalSync = false;
-          }
-        }
+        if (e.record?.user === userId && this.getUserId() === userId) this.favorites.schedule();
       }).then(unsub => {
         this.unsubscribeFavorites = unsub;
       }).catch(err => {
@@ -1782,27 +1618,9 @@ class PocketBaseService {
         if (!e.record || e.record.user !== userId) return;
 
         if (e.record.name === '__aura_user_profile__') {
-          if (e.action === 'create' || e.action === 'update') {
-            const tj = e.record.tracks_json;
-            const custom = (typeof tj === 'object' && !Array.isArray(tj)) ? tj : (Array.isArray(tj) && tj.length > 0 && typeof tj[0] === 'object' ? tj[0] : {});
-            if (custom && Object.keys(custom).length > 0) {
-              if (useAuthStore.getState().user?.id !== userId) return;
-              this.cloudCustomizationCache.delete(userId);
-              this.saveLocalCustomization(userId, custom);
-              useAuthStore.getState().updateUser({
-                ...("decor" in custom ? {decor:custom.decor}:{}),
-                ...("avatar" in custom ? {avatar:custom.avatar}:{}),
-                ...(custom.nicknameFont ? { nicknameFont: custom.nicknameFont } : {}),
-                ...(custom.nicknameEffect ? { nicknameEffect: custom.nicknameEffect } : {}),
-                ...(custom.profileColor ? { profileColor: custom.profileColor } : {}),
-                ...(custom.status ? { status: custom.status } : {}),
-                ...(custom.bio ? { bio: custom.bio } : {}),
-                ...(custom.banner ? { banner: custom.banner } : {}),
-                ...(custom.discord ? { discord: custom.discord } : {}),
-                ...(custom.telegram ? { telegram: custom.telegram } : {}),
-                ...(custom.website ? { website: custom.website } : {})
-              });
-            }
+          if (this.getUserId()===userId) {
+            this.cloudCustomizationCache.delete(userId);
+            window.dispatchEvent(new Event('aura-profile-refresh'));
           }
           return;
         }
@@ -1864,22 +1682,8 @@ class PocketBaseService {
       });
 
       // 4. Subscribe to user profile updates (realtime sync between phone/desktop)
-      this.pb.collection('users').subscribe(userId, (e) => {
-        if (e.action === 'update' && e.record) {
-          const formatted = this.formatUserRecord(e.record);
-          const currentUser = useAuthStore.getState().user;
-          const localCustom = this.getLocalCustomization(userId);
-          useAuthStore.getState().updateUser({
-            ...formatted,
-            nicknameFont: formatted.nicknameFont || currentUser?.nicknameFont || localCustom.nicknameFont,
-            nicknameEffect: formatted.nicknameEffect || currentUser?.nicknameEffect || localCustom.nicknameEffect,
-            profileColor: formatted.profileColor || currentUser?.profileColor || localCustom.profileColor,
-            avatar: formatted.avatar || currentUser?.avatar,
-            banner: formatted.banner || currentUser?.banner,
-            status: formatted.status || currentUser?.status,
-            bio: formatted.bio || currentUser?.bio
-          });
-        }
+      this.pb.collection('users').subscribe(userId, () => {
+        if(this.getUserId()===userId) window.dispatchEvent(new Event('aura-profile-refresh'));
       }).then(unsub => {
         this.unsubscribeUser = unsub;
       }).catch(err => {

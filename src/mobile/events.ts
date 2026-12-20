@@ -41,35 +41,64 @@ export function useMobileSync() {
         ),
       });
     }
+    let revision = 0;
+    const profile = async () => {
+      if (!id) return;
+      const version = ++revision;
+      const [profile, record] = await Promise.all([
+        cloud.getCloudCustomization(id, true).catch(() => undefined),
+        cloud.pb
+          .collection("users")
+          .getOne(id, { requestKey: null })
+          .catch(() => null),
+      ]);
+      if (profile === undefined && !record)
+        throw new Error("Профиль недоступен");
+      const data = profile || {};
+      if (version !== revision) return;
+      if (!alive || !data || auth.getState().user?.id !== id) return;
+      const keys = [
+        "bgUrl",
+        "nicknameFont",
+        "nicknameEffect",
+        "profileColor",
+        "bio",
+        "status",
+        "discord",
+        "telegram",
+        "website",
+        "decor",
+      ];
+      const base = record ? cloud.formatUserRecord(record) : undefined;
+      const link =
+        typeof data.avatar === "string" &&
+        /^https?:/.test(data.avatar) &&
+        !data.avatar.includes("/api/files/_pb_users_auth_/") &&
+        !data.avatar.includes("/api/files/users/");
+      auth.getState().updateUser({
+        ...Object.fromEntries(
+          keys.filter((k) => k in data).map((k) => [k, data[k]]),
+        ),
+        name: base?.name,
+        username: base?.username,
+        avatar: link
+          ? data.avatar
+          : base?.avatar ||
+            data.avatar ||
+            (record && profile !== undefined ? "" : undefined),
+        banner: "banner" in data ? data.banner || "" : base?.banner,
+      });
+    };
+    let queued = 0;
+    function onProfile() {
+      clearTimeout(queued);
+      queued = window.setTimeout(() => profile().catch(() => {}), 250);
+    }
+    window.addEventListener("aura-profile-refresh", onProfile);
     async function refresh() {
       if (!id || loading || document.hidden) return;
       loading = true;
       state.setState({ status: "Синхронизация…" });
-      const profile = async () => {
-        const data = await cloud.getCloudCustomization(id, true);
-        if (!alive || !data || auth.getState().user?.id !== id) return;
-        const keys = [
-          "avatar",
-          "banner",
-          "bgUrl",
-          "nicknameFont",
-          "nicknameEffect",
-          "profileColor",
-          "bio",
-          "status",
-          "discord",
-          "telegram",
-          "website",
-          "decor",
-        ];
-        auth
-          .getState()
-          .updateUser(
-            Object.fromEntries(
-              keys.filter((k) => k in data).map((k) => [k, data[k]]),
-            ),
-          );
-      };
       const events = async () => {
         const api = cloud.pb.collection("wave_analytics");
         const list = await api.getFullList({
@@ -120,6 +149,8 @@ export function useMobileSync() {
     document.addEventListener("visibilitychange", refresh);
     return () => {
       alive = false;
+      clearTimeout(queued);
+      window.removeEventListener("aura-profile-refresh", onProfile);
       clearInterval(timer);
       window.removeEventListener("aura-listen", render);
       window.removeEventListener("online", refresh);

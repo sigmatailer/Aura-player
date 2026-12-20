@@ -1,3 +1,4 @@
+import {favoriteKey,keyFor,uniqueFavorites} from '../utils/favoriteKey';
 import { create } from 'zustand';
 import { Track } from '../types';
 
@@ -64,7 +65,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
     }
     return t;
   };
-  initialLiked = initialLiked.map(fixTrack);
+  initialLiked = uniqueFavorites(initialLiked.map(fixTrack));
   initialPlaylists = initialPlaylists.map((pl: Playlist) => ({ ...pl, tracks: pl.tracks.map(fixTrack) }));
   
   // Save fixed back to storage
@@ -109,10 +110,10 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
     }),
     
     toggleLike: (track) => set((state) => {
-      const exists = state.likedTracks.find(t => t.id === track.id);
+      const exists = state.likedTracks.find(t => keyFor(t) === keyFor(track));
       let newLiked;
       if (exists) {
-        newLiked = state.likedTracks.filter(t => t.id !== track.id);
+        newLiked = state.likedTracks.filter(t => keyFor(t) !== keyFor(track));
         syncListener?.onTrackLiked?.(track, false);
       } else {
         newLiked = [{...track, addedAt: Date.now()}, ...state.likedTracks];
@@ -123,7 +124,7 @@ export const useCollectionStore = create<CollectionState>((set, get) => {
     }),
     
     isLiked: (trackId) => {
-      return get().likedTracks.some(t => t.id === trackId);
+      return get().likedTracks.some(t => t.id === trackId || keyFor(t) === favoriteKey(trackId));
     },
     
     createPlaylist: (name, tracks = [], coverUrl) => set((state) => {

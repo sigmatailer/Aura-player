@@ -1,3 +1,4 @@
+import { ProfileMedia } from "../components/ProfileMedia";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Music2,
@@ -48,7 +49,7 @@ export function Art({
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     show("");
-    if (!url) return;
+    if (!url || /^(data:video)|\.(mp4|webm|mov)(\?|$)/i.test(url)) return;
     if (!/^https:\/\//.test(url) || !window.caches) {
       show(url);
       return;
@@ -82,7 +83,9 @@ export function Art({
       ref={ref}
       className={"art " + (round ? "round " : "") + (large ? "large" : "")}
     >
-      {src ? (
+      {url && /^(data:video)|\.(mp4|webm|mov)(\?|$)/i.test(url) ? (
+        <ProfileMedia src={url} className="art-video" />
+      ) : src ? (
         <img src={src} alt="" draggable={false} onError={() => show("")} />
       ) : (
         icon
