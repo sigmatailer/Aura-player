@@ -23,6 +23,8 @@ import {
 import { audioService, isIOS } from "../services/AudioService";
 import {
   api,
+  search,
+  cover,
   art,
   artist,
   back,
@@ -173,7 +175,9 @@ function Lyrics({ t }: { t: Track }) {
                   ? "line" + anim.indexOf(p.animation) + " .5s ease"
                   : "",
               }}
-              onClick={() => {
+              onClick={(e) => {
+                e.currentTarget.blur();
+                window.getSelection()?.removeAllRanges();
                 if (!held.current && at >= 0)
                   player
                     .getState()
@@ -282,6 +286,80 @@ export function Mini({ t }: { t: Track }) {
     </div>
   );
 }
+function useDismiss(close: () => void, horizontal?: (dx: number) => void) {
+  const origin = useRef<number[]>([]),
+    timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function restore(el: HTMLElement, exit = false) {
+    el.style.transition = "transform .28s cubic-bezier(.2,.8,.2,1)";
+    el.style.transform = exit ? "translateY(105dvh)" : "";
+    if (exit) {
+      el.style.pointerEvents = "none";
+      timer.current = window.setTimeout(
+        close,
+        document.documentElement.classList.contains("still") ? 0 : 280,
+      );
+    }
+    origin.current = [];
+  }
+  return {
+    onTouchStart(e: React.TouchEvent<HTMLElement>) {
+      const t = e.touches[0];
+      origin.current =
+        (e.target as Element).closest("input,.lyrics") ||
+        e.currentTarget.scrollTop > 0
+          ? []
+          : [t.clientX, t.clientY, performance.now()];
+    },
+    onTouchMove(e: React.TouchEvent<HTMLElement>) {
+      const el = e.currentTarget,
+        t = e.touches[0],
+        dy = t.clientY - origin.current[1];
+      if (dy > 0 && dy > Math.abs(t.clientX - origin.current[0])) {
+        el.style.transition = "none";
+        el.style.transform = "translateY(" + dy + "px)";
+      }
+    },
+    onTouchCancel(e: React.TouchEvent<HTMLElement>) {
+      restore(e.currentTarget);
+    },
+    onTouchEnd(e: React.TouchEvent<HTMLElement>) {
+      const t = e.changedTouches[0],
+        dx = t.clientX - origin.current[0],
+        dy = t.clientY - origin.current[1],
+        dt = performance.now() - origin.current[2];
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) horizontal?.(dx);
+      restore(
+        e.currentTarget,
+        dy > Math.abs(dx) && (dy > 86 || (dy > 36 && dt < 200)),
+      );
+    },
+  };
+}
+function ArtistPhoto({ t }: { t: Track }) {
+  const [src, show] = useState(t.artistImage);
+  useEffect(() => {
+    let alive = true;
+    const name = t.artist.split(",")[0].trim();
+    if (!t.artistImage && name)
+      search(name, "artist")
+        .then((x) => {
+          if (alive)
+            show(
+              cover(
+                x.artists?.results?.find(
+                  (a: any) => a.name?.toLowerCase() === name.toLowerCase(),
+                ),
+              ),
+            );
+        })
+        .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [t.artist, t.artistImage]);
+  return <Art round url={src} icon={t.artist[0]} />;
+}
 export function Full({ t }: { t: Track }) {
   const p = player(),
     l = library(),
@@ -289,32 +367,24 @@ export function Full({ t }: { t: Track }) {
     lyrics = ui((s) => s.lyrics),
     { fallback } = prefs(),
     slots = useSlots();
-  const start = useRef<number[]>([]),
-    timer = useRef(0),
+  const timer = useRef(0),
     held = useRef(false);
   const picture = (key: string) =>
     slots[key] && (!fallback[key] || !art(t)) ? slots[key] : art(t);
   const liked = l.isLiked(t.id);
   const next = () => p.nextTrack();
+  const upcoming =
+    p.repeatMode === "one"
+      ? t : p.isShuffle ? undefined
+      : p.queue[p.currentTrackIndex + 1] ||
+        (p.repeatMode === "all" ? p.queue[0] : undefined);
+  const dismiss = useDismiss(
+    () => set({ full: false, lyrics: false }),
+    (dx) => (dx < 0 ? next() : p.prevTrack()),
+  );
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <div
-      className="full"
-      onTouchStart={(e) => {
-        const touch = e.touches[0];
-        start.current = (e.target as Element).closest("input,.lyrics")
-          ? []
-          : [touch.clientX, touch.clientY];
-      }}
-      onTouchEnd={(e) => {
-        const touch = e.changedTouches[0],
-          x = touch.clientX - start.current[0],
-          y = touch.clientY - start.current[1];
-        if (y > 70 && y > Math.abs(x)) set({ full: false, lyrics: false });
-        else if (Math.abs(x) > 60 && Math.abs(x) > Math.abs(y))
-          x < 0 ? next() : p.prevTrack();
-      }}
-    >
+    <div className="full" {...dismiss}>
       <div
         className="blur"
         style={{ backgroundImage: 'url("' + picture("Фон плеера") + '")' }}
@@ -353,7 +423,10 @@ export function Full({ t }: { t: Track }) {
           </div>
           <div className="now">
             <h2 className="cut">{t.title}</h2>
-            <button onClick={() => artist(t)}>{t.artist}</button>
+            <button onClick={() => artist(t)}>
+              <ArtistPhoto key={t.id} t={t} />
+              {t.artist}
+            </button>
           </div>
           <div>
             <input
@@ -365,6 +438,8 @@ export function Full({ t }: { t: Track }) {
               step=".1"
               value={p.progress}
               style={{
+                ["--played" as string]:
+                  Math.min(100, (p.progress / (t.duration || 1)) * 100) + "%",
                 backgroundImage:
                   slots["Ползунок"] && (!fallback["Ползунок"] || !art(t))
                     ? 'url("' + slots["Ползунок"] + '")'
@@ -374,7 +449,16 @@ export function Full({ t }: { t: Track }) {
             />
             <div className="bar">
               <small className="grow">{time(p.progress)}</small>
-              <small>{time(t.duration)}</small>
+              <button
+                className="next-up"
+                onClick={() => set({ sheet: "Очередь" })}
+              >
+                {upcoming && <Art url={art(upcoming)} />}
+                <span className="cut">
+                  Далее{upcoming ? ": " + upcoming.title : p.isShuffle ? " · Вперемешку" : " · Очередь"}
+                </span>
+              </button>
+              <small className="grow">{time(t.duration)}</small>
             </div>
           </div>
           <div className="transport pill">
@@ -400,48 +484,52 @@ export function Full({ t }: { t: Track }) {
               <Shuffle />
             </button>
           </div>
-          <div className="bar">
-            <button
-              className="circle"
-              aria-label="Добавить"
-              onClick={() => set({ sheet: "Добавить", target: t })}
-            >
-              <Plus />
-            </button>
-            <button
-              className="circle"
-              aria-label="Любимые"
-              onClick={() => l.toggleLike(t)}
-            >
-              <Heart fill={liked ? "currentColor" : "none"} />
-            </button>
+          <div className="bar tools">
+            <div className="pill">
+              <button
+                className="circle"
+                aria-label="Добавить"
+                onClick={() => set({ sheet: "Добавить", target: t })}
+              >
+                <Plus />
+              </button>
+              <button
+                className="circle"
+                aria-label="Любимые"
+                onClick={() => l.toggleLike(t)}
+              >
+                <Heart fill={liked ? "currentColor" : "none"} />
+              </button>
+            </div>
             <span className="grow" />
-            <button
-              className="circle"
-              aria-label="Текст"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={() => {
-                held.current = false;
-                timer.current = window.setTimeout(() => {
-                  held.current = true;
-                  set({ sheet: "Текст" });
-                }, 500);
-              }}
-              onPointerUp={() => clearTimeout(timer.current)}
-              onPointerCancel={() => clearTimeout(timer.current)}
-              onClick={() => {
-                if (!held.current) set({ lyrics: true });
-              }}
-            >
-              <Type />
-            </button>
-            <button
-              className="circle"
-              aria-label="Звук"
-              onClick={() => set({ sheet: "Звук" })}
-            >
-              <SlidersHorizontal />
-            </button>
+            <div className="pill">
+              <button
+                className="circle"
+                aria-label="Текст"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={() => {
+                  held.current = false;
+                  timer.current = window.setTimeout(() => {
+                    held.current = true;
+                    set({ sheet: "Текст" });
+                  }, 500);
+                }}
+                onPointerUp={() => clearTimeout(timer.current)}
+                onPointerCancel={() => clearTimeout(timer.current)}
+                onClick={() => {
+                  if (!held.current) set({ lyrics: true });
+                }}
+              >
+                <Type />
+              </button>
+              <button
+                className="circle"
+                aria-label="Звук"
+                onClick={() => set({ sheet: "Звук" })}
+              >
+                <SlidersHorizontal />
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -621,7 +709,7 @@ export function Sheets() {
   const { sheet, target, shareText } = ui(),
     queue = player((s) => s.queue),
     i = player((s) => s.currentTrackIndex),
-    start = useRef(0);
+    dismiss = useDismiss(back);
   if (!sheet || sheet === "Сортировка" || sheet === "Действия") return null;
   return (
     <div className="overlay" onClick={back}>
@@ -631,13 +719,7 @@ export function Sheets() {
         className="sheet"
         key={sheet}
         onClick={(e) => e.stopPropagation()}
-        onTouchStart={(e) =>
-          (start.current =
-            e.currentTarget.scrollTop <= 0 ? e.touches[0].clientY : Infinity)
-        }
-        onTouchEnd={(e) => {
-          if (e.changedTouches[0].clientY - start.current > 85) back();
-        }}
+        {...dismiss}
       >
         {sheet === "Очередь" && queue[i] && (
           <>

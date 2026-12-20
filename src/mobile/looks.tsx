@@ -94,14 +94,14 @@ export function useAppearance() {
   }, []);
   useEffect(() => {
     let alive = true;
-    if (pic && p.theme === "Трек")
+    if (pic)
       extractTrackTheme(pic).then((v) => {
         if (alive) color(v.colors.accent);
       });
     return () => {
       alive = false;
     };
-  }, [pic, p.theme]);
+  }, [pic]);
   useEffect(() => {
     const style = document.documentElement.style,
       white = p.mode === "Светлая" || (p.mode === "Системная" && system);
@@ -110,6 +110,7 @@ export function useAppearance() {
     const base = white ? "#fafafa" : "#000",
       ink = white ? "#121212" : "white";
     const vars: Record<string, string> = {
+      "--art-tone": (pic && tone) || accent,
       "--accent": white && p.theme === "AMOLED" ? ink : accent,
       "--ink": ink,
       "--base": base,

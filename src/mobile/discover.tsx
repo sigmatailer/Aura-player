@@ -1,3 +1,5 @@
+import { art } from "./core";
+import { AvatarFrame } from "../components/decor/Decor";
 import { useEffect, useRef, useState } from "react";
 import {
   Play,
@@ -162,6 +164,13 @@ export function Home() {
       alive = false;
     };
   }, [seed?.id]);
+  const covers = [
+    ...new Set(
+      [...rec, ...ts, ...lists.flatMap((l) => l.tracks)]
+        .map((t) => art(t))
+        .filter(Boolean),
+    ),
+  ];
   const hour = new Date().getHours(),
     I = live ? Pause : Play;
   return (
@@ -172,6 +181,7 @@ export function Home() {
         onClick={() => go("Настройки", true)}
       >
         <Art round url={user?.avatar} icon={user?.name?.[0] || <User />} />
+        <AvatarFrame size={40} decor={user?.decor?.frame} />
       </button>
       <button
         className="hero"
@@ -210,8 +220,27 @@ export function Home() {
                   : wave()
             }
           >
-            <Dots seed={i + 1} />
-            <span>{name}</span>
+            <div className="mosaic">
+              {covers.length ? (
+                (i
+                  ? [...new Set([art(seed), ...covers].filter(Boolean))].slice(
+                      0,
+                      2,
+                    )
+                  : covers.slice(0, 4)
+                ).map((url) => <Art key={url} url={url} />)
+              ) : (
+                <Dots seed={i + 1} />
+              )}
+            </div>
+            <strong>{name}</strong>
+            <small>
+              {i
+                ? seed?.artist || "Выбрать трек"
+                : [...new Set((rec.length ? rec : ts).map((t) => t.artist))]
+                    .slice(0, 3)
+                    .join(", ") || "На основе прослушиваний"}
+            </small>
           </button>
         ))}
       </div>

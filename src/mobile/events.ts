@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { create } from "zustand";
 import { pocketBaseService as cloud } from "../services/PocketBaseService";
 import { auth } from "./core";
 import { type ListeningEvent } from "../utils/listeningTotals";
@@ -7,42 +8,123 @@ export const stamp = (x: ListeningEvent) =>
   Number(x.device_info?.match(/\|at=(\d+)/)?.[1]) ||
   Date.parse(x.created || "") ||
   0;
+const state = create<{ owner: string; rows: EventRow[]; status: string }>(
+  () => ({ owner: "", rows: [], status: "" }),
+);
+const empty: EventRow[] = [];
 export function useEvents() {
+  const id = auth((s) => s.user?.id) || "guest";
+  return state((s) => (s.owner === id ? s.rows : empty));
+}
+export const useSyncStatus = () => state((s) => s.status);
+export const refreshStats = () =>
+  window.dispatchEvent(new Event("aura-refresh"));
+export function useMobileSync() {
   const id = auth((s) => s.user?.id);
-  const [rows, update] = useState<EventRow[]>([]);
   useEffect(() => {
+    const owner = id || "guest",
+      key = "mobile-listens-" + owner;
     let alive = true,
+      loading = false,
       remote: ListeningEvent[] = [];
-    function refresh() {
-      const history: ListeningEvent[] = JSON.parse(
-        localStorage.getItem("mobile-listens-" + (id || "guest")) || "[]",
-      );
-      const seen = new Set(remote.map(stamp));
-      if (alive)
-        update(
-          [...remote, ...history.filter((x) => !seen.has(stamp(x)))]
-            .filter((x) => x.track_id !== "__aura_user_card__")
-            .map((x) => ({ ...x, at: stamp(x) })),
-        );
+    const history = (): (ListeningEvent & {
+      pending?: boolean;
+      user?: string;
+    })[] => JSON.parse(localStorage.getItem(key) || "[]");
+    function render() {
+      if (!alive) return;
+      const seen = new Set(remote.map(stamp).filter(Boolean));
+      state.setState({
+        owner,
+        rows: [...remote, ...history().filter((x) => !seen.has(stamp(x)))].map(
+          (x) => ({ ...x, at: stamp(x) }),
+        ),
+      });
     }
-    refresh();
-    if (id)
-      cloud.pb
-        .collection("wave_analytics")
-        .getFullList({
-          filter: cloud.pb.filter("user = {:id}", { id }),
+    async function refresh() {
+      if (!id || loading || document.hidden) return;
+      loading = true;
+      state.setState({ status: "Синхронизация…" });
+      const profile = async () => {
+        const data = await cloud.getCloudCustomization(id, true);
+        if (!alive || !data || auth.getState().user?.id !== id) return;
+        const keys = [
+          "avatar",
+          "banner",
+          "bgUrl",
+          "nicknameFont",
+          "nicknameEffect",
+          "profileColor",
+          "bio",
+          "status",
+          "discord",
+          "telegram",
+          "website",
+          "decor",
+        ];
+        auth
+          .getState()
+          .updateUser(
+            Object.fromEntries(
+              keys.filter((k) => k in data).map((k) => [k, data[k]]),
+            ),
+          );
+      };
+      const events = async () => {
+        const api = cloud.pb.collection("wave_analytics");
+        const list = await api.getFullList({
+          filter: cloud.pb.filter(
+            'user = {:id} && track_id != "__aura_user_card__"',
+            { id },
+          ),
+          fields:
+            "id,track_id,title,artist,listened_seconds,total_duration,is_completed,is_skipped,created,device_info",
+          batch: 500,
           requestKey: null,
-        })
-        .then((list) => {
-          remote = list;
-          refresh();
-        })
-        .catch(() => {});
-    window.addEventListener("aura-listen", refresh);
+        });
+        if (!alive) return;
+        remote = list;
+        render();
+        const seen = new Set(remote.map(stamp));
+        for (const { pending, ...event } of history()) {
+          if (!alive || auth.getState().user?.id !== id) return;
+          if (!pending || event.user !== id) continue;
+          if (!seen.has(stamp(event)))
+            await api.create(event, { requestKey: null });
+          localStorage.setItem(
+            key,
+            JSON.stringify(
+              history().map((x) =>
+                stamp(x) === stamp(event) ? { ...x, pending: false } : x,
+              ),
+            ),
+          );
+        }
+      };
+      const results = await Promise.allSettled([profile(), events()]);
+      if (alive)
+        state.setState({
+          status: results.some((x) => x.status === "rejected")
+            ? "Не всё синхронизировано · повторить"
+            : "Обновлено в " + new Date().toLocaleTimeString("ru"),
+        });
+      loading = false;
+    }
+    state.setState({ status: "" });
+    render();
+    void refresh();
+    const timer = setInterval(refresh, 180000);
+    window.addEventListener("aura-listen", render);
+    window.addEventListener("online", refresh);
+    window.addEventListener("aura-refresh", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       alive = false;
-      window.removeEventListener("aura-listen", refresh);
+      clearInterval(timer);
+      window.removeEventListener("aura-listen", render);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("aura-refresh", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [id]);
-  return rows;
 }

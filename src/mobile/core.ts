@@ -29,6 +29,7 @@ export type Route =
   | "Кастомизация"
   | "Админка"
   | "Импорт"
+  | "Регистрация"
   | "Аккаунт"
   | Group;
 export type Sheet =
@@ -242,6 +243,7 @@ export const mapTrack = (x: any): Track => ({
   duration: (x.durationMs || 0) / 1000,
   filePath: "yandex:" + x.id,
   originalCoverUrl: cover(x),
+  artistImage: cover(x.artists?.[0]),
   customCoverPath: null,
 });
 export const search = (q: string, type = "all") =>

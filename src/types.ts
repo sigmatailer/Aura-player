@@ -1,4 +1,5 @@
 export interface Track {
+  artistImage?: string;
   id: string; // Уникальный идентификатор (например, hash пути)
   filePath: string;
   title: string;

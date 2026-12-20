@@ -1,3 +1,6 @@
+import { run } from "./core";
+import { ImagePlus } from "lucide-react";
+import { pickImage } from "../utils/mediaPicker";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -425,6 +428,7 @@ export function Playlist({ g }: { g: Group }) {
   const edit = ui((s) => s.editing),
     [draft, write] = useState<Track[]>([]),
     [ids, select] = useState<string[]>([]),
+    [banner, chooseBanner] = useState(pl?.coverUrl),
     [title, rename] = useState(g.name);
   const original = useRef<Track[]>([]);
   const tracks = base.filter(
@@ -438,7 +442,7 @@ export function Playlist({ g }: { g: Group }) {
     );
   if (order === 4 && g.id !== "cache") {
     if (!liked) tracks.reverse();
-    tracks.sort((a,b) => (b.addedAt || 0) - (a.addedAt || 0));
+    tracks.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
   }
   if (order && order < 4)
     tracks.sort((a, b) =>
@@ -457,17 +461,39 @@ export function Playlist({ g }: { g: Group }) {
       for (const t of base) if (!draft.includes(t)) l.toggleLike(t);
       l.reorderLikedTracks(draft);
     } else if (pl)
-      l.updatePlaylist(pl.id, { tracks: draft, name: title.trim() || pl.name });
+      l.updatePlaylist(pl.id, {
+        coverUrl: banner,
+        tracks: draft,
+        name: title.trim() || pl.name,
+      });
     set({ editing: false });
   }
   const start = (random = false) => {
     set({ sheet: null });
-    play(random ? shuffle(tracks) : tracks, 0, pl?.name || g.name, g.coverUrl);
+    play(
+      random ? shuffle(tracks) : tracks,
+      0,
+      pl?.name || g.name,
+      pl?.coverUrl || g.coverUrl,
+    );
   };
   const sheet = ui((s) => s.sheet);
   return (
     <>
-      <div className="wash" />
+      {pl ? (
+        <div
+          className="wash playlist-banner"
+          style={{
+            backgroundImage: (edit ? banner : pl.coverUrl)
+              ? 'linear-gradient(transparent 25%,var(--bg)),url("' +
+                (edit ? banner : pl.coverUrl) +
+                '")'
+              : undefined,
+          }}
+        />
+      ) : (
+        <div className="wash" />
+      )}
       <div className="bar sticky over">
         {edit ? (
           <>
@@ -518,14 +544,33 @@ export function Playlist({ g }: { g: Group }) {
           </>
         )}
       </div>
-      {!edit && (
-        <div className="emblem">
-          {liked ? (
-            <Heart fill="currentColor" />
-          ) : (
-            <Art url={g.coverUrl || art(base[0])} icon={<ListMusic />} />
+      {pl ? (
+        <div className="banner-space">
+          {edit && (
+            <button
+              className="circle"
+              aria-label="Выбрать обложку"
+              onClick={() =>
+                run(async () => {
+                  const v = await pickImage(1100, 0.8);
+                  if (v?.startsWith("data:image/")) chooseBanner(v);
+                })
+              }
+            >
+              <ImagePlus />
+            </button>
           )}
         </div>
+      ) : (
+        !edit && (
+          <div className="emblem">
+            {liked ? (
+              <Heart fill="currentColor" />
+            ) : (
+              <Art url={g.coverUrl || art(base[0])} icon={<ListMusic />} />
+            )}
+          </div>
+        )
       )}
       {edit && pl ? (
         <input
@@ -690,6 +735,7 @@ export function Playlist({ g }: { g: Group }) {
                   original.current = base;
                   write(base);
                   select([]);
+                  chooseBanner(pl?.coverUrl);
                   rename(pl?.name || g.name);
                   set({ sheet: null, editing: true });
                 }}

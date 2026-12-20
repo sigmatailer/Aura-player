@@ -1,3 +1,13 @@
+import {
+  AvatarFrame,
+  BannerDecor,
+  BadgeRow,
+  LevelShield,
+  AcoinIcon,
+} from "../components/decor/Decor";
+import { levelReward, levelTier, formatNotes } from "../utils/levels";
+import { normalizeDesign, type DecorSnapshot } from "../utils/decorations";
+import { refreshStats } from "./events";
 import { useEffect, useState } from "react";
 import {
   ChevronRight,
@@ -66,7 +76,11 @@ function ProfileCard({
       }}
     >
       <div className="bar">
-        <Art round url={u?.avatar} icon={u?.name?.[0] || <User />} />
+        <BannerDecor decor={u?.decor?.banner} />
+        <span className="portrait">
+          <Art round url={u?.avatar} icon={u?.name?.[0] || <User />} />
+          <AvatarFrame size={66} decor={u?.decor?.frame} />
+        </span>
         <span className="grow cut">
           <strong
             style={{
@@ -77,6 +91,7 @@ function ProfileCard({
           >
             {u?.name || u?.username || "Гость"}
           </strong>
+          <BadgeRow decor={u?.decor} />
           {u && (
             <small>
               @{u.username} {u.accountNumber ? " · #" + u.accountNumber : ""}
@@ -104,7 +119,17 @@ export function Settings() {
   const user = auth((s) => s.user),
     [staff, allow] = useState(false),
     totals = totalsFromEvents(useEvents()),
-    level = economyFor(totals, 0);
+    level = economyFor(totals, 0),
+    tier = levelTier(level.level),
+    minutes = Math.max(
+      1,
+      Math.round(
+        ((level.need - level.into) * 60) /
+          (totals.seconds > 1800
+            ? Math.max(1, (level.xp * 3600) / totals.seconds)
+            : 128),
+      ),
+    );
   useEffect(() => {
     allow(false);
     if (user)
@@ -128,13 +153,49 @@ export function Settings() {
   return (
     <>
       <ProfileCard u={user} />
-      <div className="panel item">
-        <b className="primary circle">{level.level}</b>
+      <button
+        className="xp panel"
+        style={{ borderLeftColor: tier.color }}
+        onClick={() => go("Статистика")}
+      >
+        <LevelShield level={level.level} size={49} />
         <span className="grow">
-          {totals.plays} прослушиваний
-          <progress max={1} value={level.progress} />
+          <span className="xpTitle">
+            <strong style={{ color: tier.color }}>
+              {tier.name} · {level.level} уровень
+            </strong>
+            <small>
+              {level.isMax
+                ? "Максимум"
+                : formatNotes(level.into) +
+                  " / " +
+                  formatNotes(level.need) +
+                  " XP"}
+            </small>
+          </span>
+          <span className="meter">
+            <i
+              style={{
+                width: level.progress * 100 + "%",
+                background:
+                  "linear-gradient(90deg," +
+                  tier.color +
+                  "," +
+                  tier.color2 +
+                  ")",
+              }}
+            />
+          </span>
+          {!level.isMax && (
+            <small>
+              До {level.level + 1} уровня ≈{" "}
+              {minutes >= 60 ? Math.floor(minutes / 60) + " ч " : ""}
+              {minutes % 60} мин музыки · +{levelReward(level.level + 1)}{" "}
+              <AcoinIcon size={13} />
+            </small>
+          )}
         </span>
-      </div>
+      </button>
       <p>Профиль</p>
       {list([
         ["Аккаунт", KeyRound],
@@ -153,6 +214,41 @@ export function Settings() {
 export function Profile() {
   const [u, edit] = useState<CloudUser>(auth.getState().user!),
     [saving, busy] = useState(false);
+  const [owned, inventory] = useState<DecorSnapshot[]>([]);
+  const [changed, equip] = useState(false);
+  useEffect(() => {
+    if (!u) return;
+    cloud.pb
+      .collection("decoration_owned")
+      .getFullList({
+        filter: cloud.pb.filter("user = {:id}", { id: u.id }),
+        expand: "decoration",
+        requestKey: null,
+      })
+      .then((list) =>
+        inventory(
+          list.flatMap((row) => {
+            const r = row.expand?.decoration;
+            if (!r) return [];
+            return [
+              {
+                id: r.id,
+                name: r.name,
+                kind: r.kind,
+                style: r.style,
+                colors: r.colors ? String(r.colors).split(",") : undefined,
+                design: normalizeDesign(r.design),
+                fileUrl: r.file ? cloud.pb.files.getURL(r, r.file) : undefined,
+                effectUrl: r.effect_file
+                  ? cloud.pb.files.getURL(r, r.effect_file)
+                  : undefined,
+              },
+            ];
+          }),
+        ),
+      )
+      .catch(() => toast("Не удалось загрузить украшения"));
+  }, [u?.id]);
   if (!u) return null;
   return (
     <>
@@ -180,6 +276,41 @@ export function Profile() {
           </div>
         ))}
       </div>
+      {(["frame", "banner", "badge"] as const).map((kind, i) => {
+        const current =
+          kind === "badge" ? u.decor?.badges?.[0] : u.decor?.[kind];
+        const options = owned.filter((x) => x.kind === kind);
+        if (!current && !options.length) return null;
+        if (current && !options.some((x) => x.id === current.id))
+          options.unshift(current);
+        return (
+          <div key={kind}>
+            <p>{["Рамка", "Эффект баннера", "Значок"][i]}</p>
+            <div className="tabs rail">
+              {[null, ...options].map((x) => (
+                <button
+                  key={x?.id || "none"}
+                  className={x?.id === current?.id ? "primary" : ""}
+                  onClick={() => {
+                    equip(true);
+                    edit({
+                      ...u,
+                      decor: {
+                        ...u.decor,
+                        ...(kind === "badge"
+                          ? { badges: x ? [x] : [] }
+                          : { [kind]: x }),
+                      },
+                    });
+                  }}
+                >
+                  {x?.name || "Снять"}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
       <p>Цвет профиля</p>
       <div className="chips">
         {PROFILE_COLORS.map((c) => (
@@ -260,7 +391,13 @@ export function Profile() {
           run(async () => {
             busy(true);
             try {
+              if (auth.getState().user?.id !== u.id) return;
               const result = await cloud.updateProfile(u);
+              if (changed) {
+                await cloud.saveCloudCustomization(u.id, { decor: u.decor });
+                auth.getState().updateUser({ decor: u.decor });
+              }
+              refreshStats();
               if (result.success && "record" in result) back();
               else toast("Сохранено локально. Проверь синхронизацию");
             } finally {
@@ -274,12 +411,22 @@ export function Profile() {
     </>
   );
 }
-export function Account() {
+export function Account({
+  initialRegister = false,
+}: {
+  initialRegister?: boolean;
+}) {
   const a = auth(),
     music = useSettingsStore(),
-    [reg, register] = useState(false),
+    [reg, register] = useState(initialRegister),
     [code, device] = useState(""),
+    [requesting, pending] = useState(false),
     [busy, wait] = useState(false);
+  useEffect(() => {
+    const end = () => device("");
+    window.addEventListener("aura-ya-end", end);
+    return () => window.removeEventListener("aura-ya-end", end);
+  }, []);
   return (
     <>
       <Header title="Аккаунт" />
@@ -287,12 +434,21 @@ export function Account() {
         <>
           <h2>{a.user.name}</h2>
           <p>{a.syncStatus}</p>
-          <button className="wide" onClick={() => run(() => cloud.syncAll())}>
+          <button
+            className="wide"
+            onClick={() =>
+              run(async () => {
+                refreshStats();
+                await cloud.syncAll();
+              })
+            }
+          >
             Синхронизировать
           </button>
           <button
             className="wide red"
             onClick={() => {
+              localStorage.removeItem("aura-guest");
               cloud.logout();
               back();
             }}
@@ -331,7 +487,12 @@ export function Account() {
             on={(x) => register(x === "Регистрация")}
           />
           {reg && (
-            <input required className="box" name="name" placeholder="Имя" />
+            <input
+              required
+              className="box"
+              name="name"
+              placeholder="Имя пользователя"
+            />
           )}
           <input
             className="box"
@@ -376,22 +537,49 @@ export function Account() {
         <>
           <button
             className="wide"
-            onClick={() =>
-              run(async () => {
+            disabled={requesting}
+            onClick={async () => {
+              pending(true);
+              try {
                 const r = await invoke<{ user_code: string }>(
                   "start_yandex_oauth",
                 );
                 device(r.user_code);
-                await openUrl(
-                  "https://oauth.yandex.ru/device?user_code=" +
-                    encodeURIComponent(r.user_code),
+              } catch (e) {
+                toast(
+                  typeof e === "string"
+                    ? e
+                    : "Яндекс недоступен. Проверьте подключение",
                 );
-              })
-            }
+              } finally {
+                pending(false);
+              }
+            }}
           >
-            Подключить
+            {requesting ? "Получаю код…" : code ? "Новый код" : "Подключить"}
           </button>
-          {code && <p>Код для oauth.yandex.ru/device · {code}</p>}
+          {code && (
+            <>
+              <p>Введите код на странице Яндекса и вернитесь в Aura</p>
+              <h2 style={{ userSelect: "text", WebkitUserSelect: "text" }}>
+                {code}
+              </h2>
+              <button
+                className="wide primary"
+                onClick={() =>
+                  run(async () => {
+                    try {
+                      await navigator.clipboard.writeText(code);
+                    } catch {}
+                    await openUrl("https://oauth.yandex.ru/device");
+                  }, "Откройте oauth.yandex.ru/device в браузере")
+                }
+              >
+                Открыть Яндекс
+              </button>
+              <small>oauth.yandex.ru/device · Ожидаю подтверждения…</small>
+            </>
+          )}
         </>
       )}
     </>
@@ -437,7 +625,7 @@ export function Storage() {
     <>
       <Header title="Кэш" />
       <div
-        className="ring"
+        className="cache-ring"
         style={{
           background:
             "conic-gradient(var(--ink) " +

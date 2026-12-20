@@ -1,3 +1,8 @@
+import { useState } from "react";
+import { Welcome } from "./mobile/welcome";
+import { auth } from "./mobile/core";
+import { useMobileSync } from "./mobile/events";
+import "./decor.css";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useSettingsStore } from "./store/usePlayerStore";
@@ -34,6 +39,7 @@ const pages = {
   Настройки: Settings,
   Профиль: Profile,
   Аккаунт: Account,
+  Регистрация: () => <Account initialRegister />,
   Админка: Admin,
   Кэш: Storage,
   Статистика: Stats,
@@ -49,6 +55,9 @@ function Screen({ route }: { route: Route }) {
 }
 export default function App() {
   useAppearance();
+  useMobileSync();
+  const user = auth((s) => s.user);
+  const [guest, enter] = useState(localStorage.getItem("aura-guest") === "1");
   const { stack, compact, editing, full, sheet, message } = ui(),
     depth = stack.length - 1,
     route = stack[depth],
@@ -69,7 +78,12 @@ export default function App() {
     };
   }, [stack, depth]);
   useEffect(() => {
+    const failure = listen<string>("yandex-error", (e) => {
+      window.dispatchEvent(new Event("aura-ya-end"));
+      toast(e.payload);
+    }).catch(() => undefined);
     const off = listen<string>("yandex-token", (e) => {
+      window.dispatchEvent(new Event("aura-ya-end"));
       useSettingsStore.getState().setYandexToken(e.payload);
       toast("Яндекс Музыка подключена");
     }).catch(() => undefined);
@@ -78,6 +92,7 @@ export default function App() {
     };
     window.addEventListener("keydown", key);
     return () => {
+      failure.then((fn) => fn?.());
       off.then((fn) => fn?.());
       window.removeEventListener("keydown", key);
     };
@@ -92,7 +107,16 @@ export default function App() {
     const id = setTimeout(() => saveAudio([t], true), 3000);
     return () => clearTimeout(id);
   }, [p.auto, p.mobile, t?.id, playing]);
-  const shrink = compact && tab >= 0 && p.nav === "Плавающие" && !!t;
+  const welcome = !user && !guest && depth === 0;
+  const active = Math.max(
+    0,
+    tabs.findIndex((x) => x === stack[0]),
+  );
+  const shrink =
+    compact &&
+    (tab >= 0 || typeof route === "object") &&
+    p.nav === "Плавающие" &&
+    !!t;
   const nav = (i: number) => {
     const Icon = icons[i];
     return (
@@ -101,13 +125,14 @@ export default function App() {
         aria-label={tabs[i]}
         aria-current={tab === i ? "page" : undefined}
         onClick={() => {
-          if (tab === i) {
+          if (shrink && i === active) set({ compact: false });
+          else if (tab === i) {
             main.current?.scrollTo({ top: 0, behavior: "smooth" });
             set({ compact: false });
           } else go(tabs[i], true);
         }}
       >
-        <Icon active={tab === i} />
+        <Icon active={active === i} />
       </button>
     );
   };
@@ -125,17 +150,31 @@ export default function App() {
         }}
       >
         <div className="screen" key={depth + String(route)}>
-          <Screen route={route} />
+          {welcome ? (
+            <Welcome
+              guest={() => {
+                localStorage.setItem("aura-guest", "1");
+                enter(true);
+              }}
+            />
+          ) : (
+            <Screen route={route} />
+          )}
         </div>
       </main>
-      {!editing && !sheet && (tab >= 0 || typeof route === "object") && (
-        <footer className={shrink ? "compact" : ""}>
-          {shrink && nav(tab)}
-          {t && <Mini t={t} />}
-          {shrink && nav(tab === 0 ? 2 : 0)}
-          {tab >= 0 && <nav className="pill">{tabs.map((_, i) => nav(i))}</nav>}
-        </footer>
-      )}
+      {!welcome &&
+        !editing &&
+        !sheet &&
+        (tab >= 0 || typeof route === "object") && (
+          <footer className={shrink ? "compact" : ""}>
+            {shrink && nav(active)}
+            {t && <Mini t={t} />}
+            {shrink && nav(active === 2 ? 0 : 2)}
+            {tab >= 0 && (
+              <nav className="pill">{tabs.map((_, i) => nav(i))}</nav>
+            )}
+          </footer>
+        )}
       {full && t && <Full t={t} />}
       <Sheets />
       {message && (

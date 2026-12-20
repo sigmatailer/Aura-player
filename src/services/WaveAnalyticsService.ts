@@ -88,7 +88,14 @@ class WaveAnalyticsService {
         localStorage.setItem(key, JSON.stringify([...entries.slice(-2999), event]));
         window.dispatchEvent(new Event('aura-listen'));
       } catch {}
-      if (userId) await pb.collection('wave_analytics').create(event);
+      if(userId) {
+        try { await pb.collection('wave_analytics').create(event, {requestKey:null}); }
+        catch {
+          const key = 'mobile-listens-' + userId;
+          const rows = JSON.parse(localStorage.getItem(key) || '[]');
+          localStorage.setItem(key,JSON.stringify(rows.map((x:typeof event)=>x.device_info===event.device_info?{...x,pending:true}:x)));
+        }
+      }
     } catch (e) {
       // If offline or network glitch, store locally
       this.localAnalyticsBuffer.push(log);

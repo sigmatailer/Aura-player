@@ -120,7 +120,7 @@ class PocketBaseService {
     if (!userId || !this.isLoggedIn()) return;
     try {
       const existing = await this.pb.collection('playlists').getList(1, 1, {
-        filter: `user = "${userId}" && name = "__aura_user_profile__"`
+        requestKey: null, filter: `user = "${userId}" && name = "__aura_user_profile__"`
       });
       let currentData: Record<string, any> = {};
       if (existing.items.length > 0 && existing.items[0].tracks_json) {
@@ -142,19 +142,19 @@ class PocketBaseService {
       }
       this.cloudCustomizationCache.set(userId, { data: mergedData, timestamp: Date.now() });
     } catch (err) {
-      console.warn('saveCloudCustomization error:', err);
+      throw err;
     }
   }
 
-  public async getCloudCustomization(userId: string): Promise<Record<string, any> | null> {
+  public async getCloudCustomization(userId: string, fresh = false): Promise<Record<string, any> | null> {
     if (!userId) return null;
     const cached = this.cloudCustomizationCache.get(userId);
-    if (cached && Date.now() - cached.timestamp < 30000) {
+    if (!fresh && cached && Date.now() - cached.timestamp < 30000) {
       return cached.data;
     }
     try {
       const res = await this.pb.collection('playlists').getList(1, 1, {
-        filter: `user = "${userId}" && name = "__aura_user_profile__"`
+        requestKey: null, filter: `user = "${userId}" && name = "__aura_user_profile__"`
       });
       if (res.items.length > 0) {
         const tj = res.items[0].tracks_json;
@@ -163,7 +163,7 @@ class PocketBaseService {
         return data;
       }
     } catch (err) {
-      console.warn('getCloudCustomization error:', err);
+      if (fresh) throw err;
     }
     return null;
   }
@@ -246,6 +246,7 @@ class PocketBaseService {
         const localCustom = this.getLocalCustomization(activeUid);
         useAuthStore.getState().setUser({
           ...formatted,
+          decor: currentUser?.decor,
           nicknameFont: formatted.nicknameFont || currentUser?.nicknameFont || localCustom.nicknameFont,
           nicknameEffect: formatted.nicknameEffect || currentUser?.nicknameEffect || localCustom.nicknameEffect,
           profileColor: formatted.profileColor || currentUser?.profileColor || localCustom.profileColor,
@@ -257,7 +258,7 @@ class PocketBaseService {
         });
       }
       this.getCloudCustomization(activeUid).then(cloud => {
-        if (cloud) {
+        if (cloud && useAuthStore.getState().user?.id === activeUid) {
           useAuthStore.getState().updateUser({
             ...(cloud.nicknameFont ? { nicknameFont: cloud.nicknameFont } : {}),
             ...(cloud.nicknameEffect ? { nicknameEffect: cloud.nicknameEffect } : {}),
@@ -492,28 +493,21 @@ class PocketBaseService {
   public async login(identity: string, pass: string) {
     try {
       useAuthStore.getState().setSyncStatus('Авторизация...');
-      const cleanIdentity = identity.trim();
+
+      const cleanIdentity = identity.trim().replace(/^@/, '');
       let resolvedIdentity = cleanIdentity;
-      const lower = cleanIdentity.toLowerCase();
-
-      // Case-insensitive lookup for username or email
-      try {
-        const usersList = await this.pb.collection('users').getFullList({
-          fields: 'id,username,email,name',
-          requestKey: null
-        });
-        const matched = usersList.find(u => 
-          (u.username && u.username.toLowerCase() === lower) ||
-          (u.email && u.email.toLowerCase() === lower) ||
-          (u.name && u.name.toLowerCase() === lower)
-        );
-        if (matched) {
-          resolvedIdentity = matched.username || matched.email || cleanIdentity;
-        }
-      } catch (err) {
-        console.warn('Case-insensitive login lookup fallback:', err);
+      if (!cleanIdentity.includes('@')) {
+        const login = cleanIdentity.toLowerCase();
+        try {
+          const {items} = await this.pb.collection('users').getList(1, 2, {
+            filter: this.pb.filter('username:lower = {:login} || name:lower = {:login}', {login}),
+            fields: 'name,username', requestKey:null
+          });
+          // PocketBase identities are email and name. A public handle can differ.
+          const match = items.find(r => r.username?.toLowerCase() === login) ?? items.find(r => r.name?.toLowerCase() === login);
+          resolvedIdentity = match?.name || cleanIdentity;
+        } catch { /* Direct name login also works on servers that hide the directory. */ }
       }
-
       const authData = await this.pb.collection('users').authWithPassword(resolvedIdentity, pass);
       const record = authData.record;
       const formatted = this.formatUserRecord(record);
@@ -533,7 +527,7 @@ class PocketBaseService {
       useAuthStore.getState().setSyncStatus('Успешно');
 
       this.getCloudCustomization(record.id).then(cloud => {
-        if (cloud) {
+        if (cloud && useAuthStore.getState().user?.id === record.id) {
           useAuthStore.getState().updateUser({
             ...(cloud.nicknameFont ? { nicknameFont: cloud.nicknameFont } : {}),
             ...(cloud.nicknameEffect ? { nicknameEffect: cloud.nicknameEffect } : {}),
@@ -710,8 +704,8 @@ class PocketBaseService {
       return { success: true, localOnly: true };
     }
 
-    // Asynchronously persist customizations to cloud profile in playlists collection (__aura_user_profile__)
-    this.saveCloudCustomization(userId, {
+    // Persist customizations to cloud profile in playlists collection (__aura_user_profile__)
+    await this.saveCloudCustomization(userId, {
       ...(fields.nicknameFont !== undefined ? { nicknameFont: fields.nicknameFont } : {}),
       ...(fields.nicknameEffect !== undefined ? { nicknameEffect: fields.nicknameEffect } : {}),
       ...(fields.profileColor !== undefined ? { profileColor: fields.profileColor } : {}),
@@ -1792,8 +1786,12 @@ class PocketBaseService {
             const tj = e.record.tracks_json;
             const custom = (typeof tj === 'object' && !Array.isArray(tj)) ? tj : (Array.isArray(tj) && tj.length > 0 && typeof tj[0] === 'object' ? tj[0] : {});
             if (custom && Object.keys(custom).length > 0) {
+              if (useAuthStore.getState().user?.id !== userId) return;
+              this.cloudCustomizationCache.delete(userId);
               this.saveLocalCustomization(userId, custom);
               useAuthStore.getState().updateUser({
+                ...("decor" in custom ? {decor:custom.decor}:{}),
+                ...("avatar" in custom ? {avatar:custom.avatar}:{}),
                 ...(custom.nicknameFont ? { nicknameFont: custom.nicknameFont } : {}),
                 ...(custom.nicknameEffect ? { nicknameEffect: custom.nicknameEffect } : {}),
                 ...(custom.profileColor ? { profileColor: custom.profileColor } : {}),

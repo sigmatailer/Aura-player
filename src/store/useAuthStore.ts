@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export interface CloudUser {
+  decor?: import('../utils/decorations').EquippedDecor;
   id: string;
   email: string;
   name?: string;

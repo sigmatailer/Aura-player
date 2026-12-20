@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Share2 } from "lucide-react";
 import { art, player, share } from "./core";
 import { Art, Header, Tabs } from "./common";
-import { useEvents } from "./events";
+import { useEvents, useSyncStatus, refreshStats } from "./events";
 import {
   totalsFromEvents,
   type ListeningTotals,
@@ -34,10 +34,11 @@ function artists(s: ListeningTotals) {
 const ranges = ["Неделя", "Месяц", "Год", "Всё время"];
 const month = (d: Date) => d.getFullYear() * 12 + d.getMonth();
 export function Stats() {
+  const sync = useSyncStatus();
   const rows = useEvents(),
     history = player((s) => s.history),
     friends = useFriendsStore((s) => s.friends);
-  const [period, choose] = useState(ranges[0]),
+  const [period, choose] = useState(ranges[3]),
     [unit, metric] = useState("Время"),
     [selected, pick] = useState(0),
     [detail, expand] = useState(false),
@@ -126,7 +127,15 @@ export function Stats() {
   return (
     <>
       <Header title="Статистика" />
+      {sync && (
+        <button className="sync-status" onClick={refreshStats}>
+          {sync} ↻
+        </button>
+      )}
       <Tabs items={ranges} value={period} on={choose} />
+      {rows.some((x) => !x.at) && (
+        <small>Прослушивания без даты входят только в «Всё время».</small>
+      )}
       <div className="panel stats">
         <div className="bar">
           <h1 className="grow">
