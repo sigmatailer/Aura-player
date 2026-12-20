@@ -418,6 +418,7 @@ export function Playlist({ g }: { g: Group }) {
     pl = l.playlists.find((p) => p.id === g.id);
   const cached = cache((s) => s.cachedTracks);
   const base = liked ? l.likedTracks : pl?.tracks || ts;
+  const [confirmDelete, askDelete] = useState(false);
   const [q, query] = useState(""),
     [looking, look] = useState(false),
     [order, sort] = useState(0);
@@ -533,7 +534,10 @@ export function Playlist({ g }: { g: Group }) {
             <button
               className="circle"
               aria-label="Действия"
-              onClick={() => set({ sheet: "Действия" })}
+              onClick={() => {
+                askDelete(false);
+                set({ sheet: "Действия" });
+              }}
             >
               <MoreVertical />
             </button>
@@ -716,43 +720,76 @@ export function Playlist({ g }: { g: Group }) {
           <section className="sheet" onClick={(e) => e.stopPropagation()}>
             <h2>{pl?.name || g.name}</h2>
             <small>{count(base.length)}</small>
-            <div className="pill actions">
-              <button className="grow" onClick={() => start()}>
-                <Play />
-              </button>
-              <button className="grow" onClick={() => start(true)}>
-                <Shuffle />
-              </button>
-            </div>
-            {liked || pl ? (
-              <button
-                className="item"
-                onClick={() => {
-                  original.current = base;
-                  write(base);
-                  select([]);
-                  chooseBanner(pl?.coverUrl);
-                  rename(pl?.name || g.name);
-                  set({ sheet: null, editing: true });
-                }}
-              >
-                <ListChecks />
-                Редактировать
-              </button>
+            {pl && confirmDelete ? (
+              <>
+                <p>
+                  Удалить плейлист из коллекции? Треки в «Любимых» останутся.
+                </p>
+                <button
+                  className="item danger"
+                  onClick={() => {
+                    l.deletePlaylist(pl.id);
+                    set({ sheet: null });
+                    back();
+                  }}
+                >
+                  <Trash2 />
+                  Удалить
+                </button>
+                <button className="wide" onClick={() => askDelete(false)}>
+                  Отмена
+                </button>
+              </>
             ) : (
-              <button
-                className="item"
-                onClick={() => {
-                  newList(tracks, g.name, g.coverUrl);
-                  back();
-                }}
-              >
-                <Plus />В коллекцию
-              </button>
-            )}
+              <>
+                <div className="pill actions">
+                  <button className="grow" onClick={() => start()}>
+                    <Play />
+                  </button>
+                  <button className="grow" onClick={() => start(true)}>
+                    <Shuffle />
+                  </button>
+                </div>
+                {liked || pl ? (
+                  <button
+                    className="item"
+                    onClick={() => {
+                      original.current = base;
+                      write(base);
+                      select([]);
+                      chooseBanner(pl?.coverUrl);
+                      rename(pl?.name || g.name);
+                      set({ sheet: null, editing: true });
+                    }}
+                  >
+                    <ListChecks />
+                    Редактировать
+                  </button>
+                ) : (
+                  <button
+                    className="item"
+                    onClick={() => {
+                      newList(tracks, g.name, g.coverUrl);
+                      back();
+                    }}
+                  >
+                    <Plus />В коллекцию
+                  </button>
+                )}
+                {pl && (
+                  <button
+                    className="item danger"
+                    onClick={() => askDelete(true)}
+                  >
+                    <Trash2 />
+                    Удалить плейлист
+                  </button>
+                )}{" "}
+              </>
+            )}{" "}
           </section>
         </div>
-      )}
+      )}{" "}
     </>
   );
 }

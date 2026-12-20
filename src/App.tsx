@@ -117,11 +117,13 @@ export default function App() {
     (tab >= 0 || typeof route === "object") &&
     p.nav === "Плавающие" &&
     !!t;
-  const nav = (i: number) => {
+  const nav = (i: number, side = false) => {
     const Icon = icons[i];
     return (
       <button
         key={i}
+        aria-hidden={(side && !shrink) || undefined}
+        tabIndex={side && !shrink ? -1 : 0}
         aria-label={tabs[i]}
         aria-current={tab === i ? "page" : undefined}
         onClick={() => {
@@ -142,11 +144,22 @@ export default function App() {
         ref={main}
         className={full || sheet ? "locked" : ""}
         onScroll={(e) => {
-          const y = e.currentTarget.scrollTop;
-          if (Math.abs(y - previous.current) > 12 || y < 5) {
-            const next = y > 62 && y > previous.current;
-            if (next !== compact) set({ compact: next });
+          const el = e.currentTarget;
+          const y = Math.max(
+            0,
+            Math.min(el.scrollTop, el.scrollHeight - el.clientHeight),
+          );
+          // Track the last turning point so elastic scrolling cannot flip the dock.
+          previous.current = compact
+            ? Math.max(previous.current, y)
+            : Math.min(previous.current, y);
+          if (
+            compact
+              ? y < 10 || previous.current - y > 32
+              : y > 66 && y - previous.current > 24
+          ) {
             previous.current = y;
+            set({ compact: !compact });
           }
         }}
       >
@@ -168,11 +181,11 @@ export default function App() {
         !sheet &&
         (tab >= 0 || typeof route === "object") && (
           <footer className={shrink ? "compact" : ""}>
-            {shrink && nav(active)}
+            {t && nav(active, true)}
             {t && <Mini t={t} />}
-            {shrink && nav(active === 2 ? 0 : 2)}
+            {t && nav(active === 2 ? 0 : 2, true)}
             {tab >= 0 && (
-              <nav className="pill" style={{ ["--page" as string]: active }}>
+              <nav className="pill" aria-hidden={shrink}>
                 {tabs.map((_, i) => nav(i))}
               </nav>
             )}

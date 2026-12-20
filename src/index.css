@@ -604,10 +604,6 @@ footer .mini,
 }
 footer nav {
   justify-content: space-around;
-  transition:
-    transform 0.35s,
-    opacity 0.28s,
-    height 0.35s;
   overflow: hidden;
 }
 nav button {
@@ -618,16 +614,10 @@ nav button {
 nav button[aria-current="page"] {
   opacity: 1;
 }
-nav svg {
-  width: 24px;
-  height: 24px;
-}
 .mini {
   position: relative;
   overflow: hidden;
-  padding: 0 16px 0 9px;
-  background: color-mix(in srgb, var(--surface) var(--glass), #7773);
-  transition: width 0.34s;
+  padding: 0 14px 0 9px;
   gap: 6px;
 }
 .mini .track {
@@ -648,31 +638,7 @@ nav svg {
   transition: width 0.25s linear;
   z-index: -1;
 }
-footer.compact nav {
-  transform: translateY(100px);
-  opacity: 0;
-  height: 0;
-  pointer-events: none;
-}
-footer.compact .mini {
-  width: calc(100% - 112px);
-  height: 50px;
-  padding-right: 10px;
-}
-footer.compact .add {
-  display: none;
-}
-footer > button {
-  position: absolute;
-  bottom: 8px;
-  animation: enter 0.36s;
-}
-footer > button:first-child {
-  left: 0;
-}
-footer > button:nth-child(3) {
-  right: 0;
-}
+
 .editbar {
   width: auto;
   gap: 10px;
@@ -768,7 +734,11 @@ footer > button:nth-child(3) {
 .lyrics {
   position: relative;
   flex: 1;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 24svh 4% 48svh 1%;
   mask-image: linear-gradient(transparent, #000 22%, #000 74%, transparent);
   -webkit-touch-callout: none;
@@ -782,8 +752,13 @@ footer > button:nth-child(3) {
   margin: 20px 0;
   letter-spacing: -0.04em;
 }
-.lyrics span {
-  transition: opacity 0.17s;
+.lyrics .word {
+  background: linear-gradient(to right, #fff 50%, #ffffff66 50%) 100% 0 / 200%
+    100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  transition: background-position 0.24s linear;
 }
 .overlay {
   background: #0009;
@@ -1301,22 +1276,8 @@ progress {
   overflow: hidden;
   white-space: normal;
 }
-footer {
-  --dock: clamp(64px, 17.4vw, 86px);
-}
-footer nav,
-footer .mini,
-footer > button {
-  height: var(--dock);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
-  box-shadow:
-    inset 0 1px 1px #fff1,
-    0 6px 26px #0002;
-}
-footer nav {
-  background: color-mix(in srgb, var(--surface) var(--glass), transparent);
-}
+
+
 footer .mini {
   background: color-mix(
     in srgb,
@@ -1325,10 +1286,8 @@ footer .mini {
   );
   isolation: isolate;
   font-size: 0.96rem;
-  transition:
-    width 0.34s,
-    height 0.34s;
 }
+
 .mini .fill {
   background: linear-gradient(
     100deg,
@@ -1337,28 +1296,14 @@ footer .mini {
   );
   border-right: 1px solid #fff1;
 }
-.mini .art {
-  width: 44px;
-  height: 44px;
-}
+
 nav svg,
 footer > button svg,
 .mini button > svg {
   width: 26px;
   height: 26px;
 }
-footer.compact .mini {
-  width: calc(100% - 122px);
-  height: 54px;
-}
-footer.compact > button {
-  width: 54px;
-  height: 54px;
-  bottom: 7px;
-}
-footer.compact:not(:has(nav)) > button {
-  bottom: 0;
-}
+
 .full .source {
   height: 51px;
   max-width: calc(100% - 105px);
@@ -1548,77 +1493,127 @@ footer.compact:not(:has(nav)) > button {
 
 /* The dock stays in place. Only the controls travel as it collapses. */
 footer {
-  --ease: cubic-bezier(0.22, 0.75, 0.22, 1);
-  left: 2.4vw;
-  right: 2.4vw;
+  --dock: clamp(58px, 15vw, 72px);
+  --rail: clamp(56px, 14.6vw, 66px);
+  --inset: calc(var(--rail) + 7px);
+  --slide: 0.38s cubic-bezier(0.22, 0.72, 0.24, 1);
+  left: 3.5vw;
+  right: 3.5vw;
+}
+footer nav.pill,
+footer .mini,
+footer > button {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: inset 0 0 0 1px #ffffff08;
 }
 footer nav.pill {
   height: var(--dock);
-  position: relative;
-  padding: 5px;
+  padding: 0 5px;
   gap: 0;
-  isolation: isolate;
-  border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
+  transform: translate3d(0, 0, 0);
   transition:
-    transform 0.42s var(--ease),
-    opacity 0.26s;
+    transform var(--slide),
+    opacity 0.24s,
+    visibility 0s;
 }
-footer nav:before {
-  content: "";
-  position: absolute;
-  inset: 5px auto 5px 5px;
-  width: calc((100% - 10px) / 4);
-  border-radius: 100px;
-  background: color-mix(in srgb, var(--ink) 19%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent);
-  transform: translate3d(calc(100% * var(--page)), 0, 0);
-  transition: transform 0.38s var(--ease);
-  z-index: -1;
-}
-footer nav button {
-  opacity: 0.68;
-}
-footer nav svg {
-  width: clamp(25px, 6.6vw, 32px);
-  height: clamp(25px, 6.6vw, 32px);
+footer nav svg,
+footer > button svg {
+  width: clamp(30px, 8vw, 38px);
+  height: clamp(30px, 8vw, 38px);
+  stroke-width: 1.55;
 }
 footer.compact nav {
-  height: var(--dock);
   visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 130%, 0);
   transition:
-    transform 0.42s var(--ease),
+    transform var(--slide),
     opacity 0.22s,
-    visibility 0s 0.42s;
-  transform: translate3d(0, 125%, 0);
+    visibility 0s 0.38s;
+}
+footer > button {
+  position: absolute;
+  bottom: 0;
+  width: var(--rail);
+  height: var(--rail);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, 14px, 0) scale(0.8);
+  transition:
+    transform var(--slide),
+    opacity 0.2s,
+    visibility 0s 0.38s;
+}
+footer > button:first-child {
+  left: 0;
+}
+footer > button:nth-child(3) {
+  right: 0;
+}
+footer.compact > button {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+  transition:
+    transform var(--slide),
+    opacity 0.25s 0.09s;
 }
 footer .mini {
+  height: var(--rail);
+  transform: translate3d(0, 0, 0);
+  clip-path: inset(0 0 round 100px);
   transition:
-    transform 0.42s var(--ease),
-    width 0.38s var(--ease),
-    height 0.38s var(--ease);
-  height: clamp(65px, 18vw, 89px);
+    transform var(--slide),
+    clip-path var(--slide);
+}
+footer .mini .art {
+  width: calc(var(--rail) - 18px);
+  height: calc(var(--rail) - 18px);
 }
 footer.compact:has(nav) .mini {
   transform: translate3d(0, calc(var(--dock) + 7px), 0);
 }
-footer.compact > button {
-  bottom: 0;
-  animation: dock-in 0.35s var(--ease);
+footer.compact .mini {
+  clip-path: inset(0 var(--inset) round 100px);
 }
-footer .mini .art {
-  width: clamp(45px, 13vw, 60px);
-  height: clamp(45px, 13vw, 60px);
+.mini > button {
+  transition:
+    transform var(--slide),
+    opacity 0.18s;
 }
-footer.compact .mini .art {
-  width: 40px;
-  height: 40px;
+.mini .track {
+  clip-path: inset(0);
+  transition:
+    transform var(--slide),
+    clip-path var(--slide);
 }
-@keyframes dock-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.8);
-  }
+footer.compact .mini .track .cut {mask-image:linear-gradient(to left, transparent calc(2 * var(--inset) - 41px), black calc(2 * var(--inset) - 26px))}
+footer.compact .mini .track {
+  transform: translate3d(var(--inset), 0, 0);
+  clip-path: inset(0 calc(2 * var(--inset) - 41px) 0 0);
 }
+footer.compact .mini > button:last-child {
+  transform: translate3d(calc(-1 * var(--inset)), 0, 0);
+}
+footer.compact .add {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.mini .fill {
+  width: 100%;
+  transform-origin: left;
+  transition: transform 0.25s linear;
+}
+.item.danger,
+.item.danger svg {
+  color: #ff484e;
+}
+
 .full .now h2 {
   line-height: 1.24;
   margin-bottom: clamp(5px, 0.9svh, 10px);
@@ -1662,6 +1657,8 @@ footer.compact .mini .art {
   border: none;
   transition:
     opacity 0.32s ease,
+    filter 0.34s ease,
+    text-shadow 0.32s ease,
     transform 0.38s ease;
   overflow-wrap: anywhere;
 }

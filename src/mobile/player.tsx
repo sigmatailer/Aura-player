@@ -46,7 +46,15 @@ import { Art, cached, Row, Rows, Tabs, Toggle } from "./common";
 import { Create } from "./library";
 import { MediaSheet, useSlots } from "./looks";
 
-const styles = ["Обычный", "Масштаб", "Размытие", "Кино", "Сдвиг"];
+const styles = [
+  "Обычный",
+  "Свечение",
+  "Караоке",
+  "Размытие",
+  "Масштаб",
+  "Кино",
+  "Сдвиг",
+];
 const anim = [
   "Обычная",
   "Фейд",
@@ -148,10 +156,16 @@ function Lyrics({ t }: { t: Track }) {
         lines.map(({ at, text }, i) => {
           const d = active < 0 ? 0 : Math.abs(active - i),
             current = i === active,
-            words = text.split(" "),
-            ratio =
-              (progress - at) /
-              Math.max(0.1, (lines[i + 1]?.at || t.duration) - at);
+            karaoke =
+              p.style === "Караоке" || (p.style === "Обычный" && p.words),
+            words = text.split(/(\s+)/),
+            duration = (lines[i + 1]?.at ?? Math.min(t.duration, at + 6)) - at,
+            sung =
+              Math.max(
+                0,
+                Math.min(1, (progress - at) / Math.max(0.1, duration)),
+              ) * text.length;
+          let cursor = 0;
           return (
             <div
               role="button"
@@ -165,18 +179,31 @@ function Lyrics({ t }: { t: Track }) {
               onMouseDown={(e) => e.preventDefault()}
               key={i}
               style={{
-                opacity: d ? Math.max(0.1, 0.58 - d * 0.095) : 1,
+                opacity: !d
+                  ? 1
+                  : p.style === "Размытие"
+                    ? Math.max(0.2, 0.87 - d * 0.152)
+                    : p.style === "Свечение"
+                      ? Math.max(0.16, 0.44 - d * 0.05)
+                      : Math.max(0.18, 0.54 - d * 0.065),
+                filter:
+                  p.style === "Размытие" && d && d < 7
+                    ? "blur(" + Math.min(5, d * 1.35) + "px)"
+                    : "none",
                 textShadow:
-                  p.style === "Размытие" && d ? "0 0 5px currentColor" : "none",
-                transform: d
-                  ? "none"
-                  : [
-                      "none",
-                      "scale(1.09)",
-                      "none",
-                      "scale(1.04)",
-                      "translateX(12px)",
-                    ][styles.indexOf(p.style)],
+                  current && p.style === "Свечение"
+                    ? "0 0 15px #ffffff99,0 0 36px #ffffff55"
+                    : "none",
+                transform: current
+                  ? (
+                      {
+                        Масштаб: "scale(1.09)",
+                        Кино: "scale(1.04)",
+                        Свечение: "scale(1.02)",
+                        Сдвиг: "translateX(12px)",
+                      } as Record<string, string>
+                    )[p.style]
+                  : "none",
                 animation: current
                   ? "line" + anim.indexOf(p.animation) + " .5s ease"
                   : "",
@@ -190,15 +217,27 @@ function Lyrics({ t }: { t: Track }) {
                     .setProgress(Math.max(0, at - p.offset / 1000));
               }}
             >
-              {p.words && current
-                ? words.map((w, j) => (
-                    <span
-                      key={j}
-                      style={{ opacity: j <= ratio * words.length ? 1 : 0.48 }}
-                    >
-                      {w}{" "}
-                    </span>
-                  ))
+              {karaoke && current
+                ? words.map((w, j) => {
+                    const amount = Math.max(
+                      0,
+                      Math.min(1, (sung - cursor) / w.length),
+                    );
+                    cursor += w.length;
+                    return j % 2 ? (
+                      w
+                    ) : (
+                      <span
+                        key={j}
+                        className="word"
+                        style={{
+                          backgroundPositionX: (1 - amount) * 100 + "%",
+                        }}
+                      >
+                        {w}
+                      </span>
+                    );
+                  })
                 : text}
             </div>
           );
@@ -272,7 +311,9 @@ export function Mini({ t }: { t: Track }) {
     <div className="mini pill">
       <div
         className="fill"
-        style={{ width: Math.min(100, (pos / (t.duration || 1)) * 100) + "%" }}
+        style={{
+          transform: "scaleX(" + Math.min(1, pos / (t.duration || 1)) + ")",
+        }}
       />
       <button className="grow track" onClick={() => set({ full: true })}>
         <Art round url={art(t)} />
@@ -331,6 +372,7 @@ function useDismiss(close: () => void, horizontal?: (dx: number) => void) {
       restore(e.currentTarget);
     },
     onTouchEnd(e: React.TouchEvent<HTMLElement>) {
+      if (!origin.current.length) return;
       const t = e.changedTouches[0],
         dx = t.clientX - origin.current[0],
         dy = t.clientY - origin.current[1],
