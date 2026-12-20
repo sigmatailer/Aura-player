@@ -180,7 +180,7 @@ export default function App() {
         !editing &&
         !sheet &&
         (tab >= 0 || typeof route === "object") && (
-          <footer className={shrink ? "compact" : ""}>
+          <footer data-tabs={tab >= 0} className={shrink ? "compact" : ""}>
             {t && nav(active, true)}
             {t && <Mini t={t} />}
             {t && nav(active === 2 ? 0 : 2, true)}

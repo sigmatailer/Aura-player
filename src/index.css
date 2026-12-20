@@ -587,10 +587,12 @@ footer,
   z-index: 6;
 }
 footer {
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   pointer-events: none;
 }
 footer > * {
+  grid-area: 1 / 1;
   pointer-events: auto;
 }
 footer nav,
@@ -1493,12 +1495,16 @@ footer > button svg,
 
 /* The dock stays in place. Only the controls travel as it collapses. */
 footer {
-  --dock: clamp(58px, 15vw, 72px);
-  --rail: clamp(56px, 14.6vw, 66px);
-  --inset: calc(var(--rail) + 7px);
+  /* 171px rows, 22px gap and 43px margins on the 1179px reference. */
+  --dock: clamp(48px, 14.54vw, 72px);
+  --gap: clamp(6px, 1.86vw, 9px);
+  --inset: calc(var(--dock) + var(--gap));
   --slide: 0.38s cubic-bezier(0.22, 0.72, 0.24, 1);
-  left: 3.5vw;
-  right: 3.5vw;
+  left: 3.65vw;
+  right: 3.65vw;
+  bottom: max(var(--bottom), min(7.7vw, 34px));
+  height: var(--dock);
+  gap: 0;
 }
 footer nav.pill,
 footer .mini,
@@ -1509,7 +1515,7 @@ footer > button {
 }
 footer nav.pill {
   height: var(--dock);
-  padding: 0 5px;
+  padding: 0 1.3vw;
   gap: 0;
   transform: translate3d(0, 0, 0);
   transition:
@@ -1519,8 +1525,8 @@ footer nav.pill {
 }
 footer nav svg,
 footer > button svg {
-  width: clamp(30px, 8vw, 38px);
-  height: clamp(30px, 8vw, 38px);
+  width: calc(var(--dock) * .46);
+  height: calc(var(--dock) * .46);
   stroke-width: 1.55;
 }
 footer.compact nav {
@@ -1536,12 +1542,12 @@ footer.compact nav {
 footer > button {
   position: absolute;
   bottom: 0;
-  width: var(--rail);
-  height: var(--rail);
+  width: var(--dock);
+  height: var(--dock);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate3d(0, 14px, 0) scale(0.8);
+  transform: scale(0.86);
   transition:
     transform var(--slide),
     opacity 0.2s,
@@ -1563,7 +1569,7 @@ footer.compact > button {
     opacity 0.25s 0.09s;
 }
 footer .mini {
-  height: var(--rail);
+  height: var(--dock);
   transform: translate3d(0, 0, 0);
   clip-path: inset(0 0 round 100px);
   transition:
@@ -1571,11 +1577,15 @@ footer .mini {
     clip-path var(--slide);
 }
 footer .mini .art {
-  width: calc(var(--rail) - 18px);
-  height: calc(var(--rail) - 18px);
+  width: calc(var(--dock) * .69);
+  height: calc(var(--dock) * .69);
 }
-footer.compact:has(nav) .mini {
-  transform: translate3d(0, calc(var(--dock) + 7px), 0);
+footer .mini {
+  padding-left: calc(var(--dock) * .155);
+  padding-right: calc(var(--dock) * .2);
+}
+footer[data-tabs="true"]:not(.compact) .mini {
+  transform: translate3d(0, calc(-1 * var(--inset)), 0);
 }
 footer.compact .mini {
   clip-path: inset(0 var(--inset) round 100px);
