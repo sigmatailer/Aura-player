@@ -1,3 +1,11 @@
+import {
+  mergeAccount,
+  listens,
+  summary,
+  lastTotals,
+  cacheKey,
+} from "./accountData";
+import type { ListenStats } from "../utils/levels";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { pocketBaseService as cloud } from "../services/PocketBaseService";
@@ -8,13 +16,20 @@ export const stamp = (x: ListeningEvent) =>
   Number(x.device_info?.match(/\|at=(\d+)/)?.[1]) ||
   Date.parse(x.created || "") ||
   0;
-const state = create<{ owner: string; rows: EventRow[]; status: string }>(
-  () => ({ owner: "", rows: [], status: "" }),
-);
+const state = create<{
+  totals?: ListenStats;
+  owner: string;
+  rows: EventRow[];
+  status: string;
+}>(() => ({ owner: "", rows: [], status: "" }));
 const empty: EventRow[] = [];
 export function useEvents() {
   const id = auth((s) => s.user?.id) || "guest";
   return state((s) => (s.owner === id ? s.rows : empty));
+}
+export function useTotals() {
+  const owner = auth((s) => s.user?.id) || "guest";
+  return state((s) => (s.owner === owner ? s.totals : undefined));
 }
 export const useSyncStatus = () => state((s) => s.status);
 export const refreshStats = () =>
@@ -25,6 +40,7 @@ export function useMobileSync() {
     const owner = id || "guest",
       key = "mobile-listens-" + owner;
     let alive = true,
+      confirmed = false,
       loading = false,
       remote: ListeningEvent[] = [];
     const history = (): (ListeningEvent & {
@@ -34,14 +50,20 @@ export function useMobileSync() {
     function render() {
       if (!alive) return;
       const seen = new Set(remote.map(stamp).filter(Boolean));
-      state.setState({
-        owner,
-        rows: [...remote, ...history().filter((x) => !seen.has(stamp(x)))].map(
-          (x) => ({ ...x, at: stamp(x) }),
-        ),
-      });
+      const rows = [
+        ...remote,
+        ...history().filter((x) => !seen.has(stamp(x))),
+      ].map((x) => ({ ...x, at: stamp(x) }));
+      const saved = lastTotals(owner);
+      const totals = !id || remote.length ? summary(rows) : saved?.plays ? saved : fallback || (confirmed ? summary(rows) : saved);
+      if (id && confirmed && totals?.plays)
+        try {
+          localStorage.setItem(cacheKey(owner), JSON.stringify(totals));
+        } catch {}
+      state.setState({ owner, rows, totals });
     }
     let revision = 0;
+    let fallback: ListenStats | undefined;
     const profile = async () => {
       if (!id) return;
       const version = ++revision;
@@ -57,37 +79,21 @@ export function useMobileSync() {
       const data = profile || {};
       if (version !== revision) return;
       if (!alive || !data || auth.getState().user?.id !== id) return;
-      const keys = [
-        "bgUrl",
-        "nicknameFont",
-        "nicknameEffect",
-        "profileColor",
-        "bio",
-        "status",
-        "discord",
-        "telegram",
-        "website",
-        "decor",
-      ];
-      const base = record ? cloud.formatUserRecord(record) : undefined;
-      const link =
-        typeof data.avatar === "string" &&
-        /^https?:/.test(data.avatar) &&
-        !data.avatar.includes("/api/files/_pb_users_auth_/") &&
-        !data.avatar.includes("/api/files/users/");
-      auth.getState().updateUser({
-        ...Object.fromEntries(
-          keys.filter((k) => k in data).map((k) => [k, data[k]]),
-        ),
-        name: base?.name,
-        username: base?.username,
-        avatar: link
-          ? data.avatar
-          : base?.avatar ||
-            data.avatar ||
-            (record && profile !== undefined ? "" : undefined),
-        banner: "banner" in data ? data.banner || "" : base?.banner,
-      });
+      const current = auth.getState().user!;
+      const base = record ? cloud.formatUserRecord(record) : current;
+      if (!remote.length && data.analytics?.totalPlays) {
+        fallback = {
+          plays: data.analytics.totalPlays,
+          seconds: data.analytics.totalSeconds || 0,
+          completed: data.analytics.completedPlays || 0,
+        };
+        render();
+      }
+      const next = mergeAccount(base, data);
+      if (record && profile !== undefined && !next.avatar) next.avatar = "";
+      auth.getState().updateUser(next);
+      if (profile === undefined || !record)
+        throw Error("Профиль обновлён частично");
     };
     let queued = 0;
     function onProfile() {
@@ -101,17 +107,11 @@ export function useMobileSync() {
       state.setState({ status: "Синхронизация…" });
       const events = async () => {
         const api = cloud.pb.collection("wave_analytics");
-        const list = await api.getFullList({
-          filter: cloud.pb.filter(
-            'user = {:id} && track_id != "__aura_user_card__"',
-            { id },
-          ),
-          fields:
-            "id,track_id,title,artist,listened_seconds,total_duration,is_completed,is_skipped,created,device_info",
-          batch: 500,
-          requestKey: null,
-        });
+        const list = await listens(id);
         if (!alive) return;
+        if (!list.length && (lastTotals(id)?.seconds || remote.length))
+          throw Error("Нет истории");
+        confirmed = true;
         remote = list;
         render();
         const seen = new Set(remote.map(stamp));
@@ -142,7 +142,27 @@ export function useMobileSync() {
     state.setState({ status: "" });
     render();
     void refresh();
-    const timer = setInterval(refresh, 180000);
+    const timer = setInterval(refresh, 60000);
+    let unsub: (() => void) | undefined;
+    let delay = 0;
+    if (id)
+      cloud.pb
+        .collection("wave_analytics")
+        .subscribe(
+          "*",
+          (e) => {
+            if (e.record.user !== id) return;
+            clearTimeout(delay);
+            delay = window.setTimeout(refresh, 1200);
+          },
+          { filter: cloud.pb.filter("user = {:id}", { id }) },
+        )
+        .then((fn) => {
+          if (alive) unsub = fn;
+          else fn();
+        })
+        .catch(() => {});
+
     window.addEventListener("aura-listen", render);
     window.addEventListener("online", refresh);
     window.addEventListener("aura-refresh", refresh);
@@ -152,6 +172,8 @@ export function useMobileSync() {
       clearTimeout(queued);
       window.removeEventListener("aura-profile-refresh", onProfile);
       clearInterval(timer);
+      clearTimeout(delay);
+      unsub?.();
       window.removeEventListener("aura-listen", render);
       window.removeEventListener("online", refresh);
       window.removeEventListener("aura-refresh", refresh);

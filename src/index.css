@@ -760,7 +760,7 @@ nav button[aria-current="page"] {
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
-  transition: background-position 0.24s linear;
+  /* Each frame is driven by one shared playback clock. */
 }
 .overlay {
   background: #0009;

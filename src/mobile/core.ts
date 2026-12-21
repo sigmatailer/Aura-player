@@ -10,6 +10,7 @@ import { generateWaveTracks } from "../services/WaveRecommendationService";
 export { player, library, cache, auth };
 export type { Track };
 export type Group = {
+  personId?: string;
   name: string;
   tracks: Track[];
   coverUrl?: string;
@@ -18,6 +19,8 @@ export type Group = {
   remote?: string;
 };
 export type Route =
+  | "Друзья"
+  | "Поиск друзей"
   | "Главная"
   | "Коллекция"
   | "Поиск"
@@ -33,6 +36,7 @@ export type Route =
   | "Аккаунт"
   | Group;
 export type Sheet =
+  | "Список друзей"
   | "Трек"
   | "Добавить"
   | "Очередь"

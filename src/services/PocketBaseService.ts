@@ -131,11 +131,19 @@ class PocketBaseService {
     return {row:rows[0],data};
   }
 
-  public async saveCloudCustomization(userId:string,fields:Record<string,any>){
-    if (!userId || userId!==this.getUserId()) return;
+  private profileWrites: Promise<void> = Promise.resolve();
+  public saveCloudCustomization(userId:string,fields:Record<string,any>){
+    const job = this.profileWrites.then(() => this.writeProfileFields(userId,fields));
+    this.profileWrites=job.catch(()=>{});
+    return job;
+  }
+
+  private async writeProfileFields(userId:string,fields:Record<string,any>){
+    if (!userId || userId!==this.getUserId()) throw Error("Сессия изменена");
     const {row,data}=await this.profileRows(userId);
-    if(userId!==this.getUserId())return;
+    if(userId!==this.getUserId()) throw Error("Сессия изменена");
     const tracks_json={...data,...fields};
+    if (JSON.stringify(tracks_json).length > 900000) throw Error("Слишком большой профиль");
     const api=this.pb.collection('playlists');
     if(row)await api.update(row.id,{tracks_json},{requestKey:null});
     else await api.create({user:userId,name:'__aura_user_profile__',tracks_json,cover_url:''},{requestKey:null});
@@ -647,8 +655,8 @@ class PocketBaseService {
     status?: string;
     bio?: string;
     profileColor?: string;
-    nicknameFont?: 'default' | 'caveat' | 'spray' | 'beastly' | 'pixel' | 'retro';
-    nicknameEffect?: 'none' | 'animated' | 'neon' | 'cartoon' | 'highlight' | '3d' | 'retro';
+    nicknameFont?: import('../utils/profileStyles').NicknameFont;
+    nicknameEffect?: import('../utils/profileStyles').NicknameEffect;
     discord?: string;
     telegram?: string;
     website?: string;
@@ -1002,6 +1010,7 @@ class PocketBaseService {
 
       return {
         ...baseUser,
+        decor: cloudCustom?.decor,
         accountNumber: orderNum,
         totalPlays: plays,
         totalHours: hours,
@@ -2128,14 +2137,6 @@ class PocketBaseService {
         }
       }));
 
-      // Automatically clean up orphaned friend_requests where the other user was deleted from the database
-      for (const req of list) {
-        const otherId = req.sender === currentUserId ? req.receiver : req.sender;
-        if (otherId && !userMap.has(otherId)) {
-          this.pb.collection('friend_requests').delete(req.id).catch(() => {});
-        }
-      }
-
       const friends = friendUserIds.map(id => userMap.get(id)).filter(Boolean) as CloudUser[];
       const incoming = cleanIncomingIds.map(id => userMap.get(id)).filter(Boolean) as CloudUser[];
       const outgoing = cleanOutgoingIds.map(id => userMap.get(id)).filter(Boolean) as CloudUser[];
@@ -2170,10 +2171,6 @@ class PocketBaseService {
           const profile = await this.getUserProfile(fid);
           if (profile) {
             friends.push(profile);
-          } else {
-            // User was deleted from database! Purge orphaned friend_requests
-            const reqId = reqMap.get(fid);
-            if (reqId) this.pb.collection('friend_requests').delete(reqId).catch(() => {});
           }
         } catch {
           const reqId = reqMap.get(fid);

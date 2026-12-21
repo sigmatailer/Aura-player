@@ -1,3 +1,4 @@
+import { ProgressCard } from "./settings";
 import { useEffect, useState } from "react";
 import { Share2 } from "lucide-react";
 import { art, player, share } from "./core";
@@ -127,6 +128,7 @@ export function Stats() {
   return (
     <>
       <Header title="Статистика" />
+      <ProgressCard inStats />
       {sync && (
         <button className="sync-status" onClick={refreshStats}>
           {sync} ↻

@@ -179,7 +179,7 @@ export function Home() {
       <button
         className="avatar"
         aria-label="Профиль"
-        onClick={() => go("Настройки", true)}
+        onClick={() => go(user ? "Друзья" : "Аккаунт")}
       >
         <Art round url={user?.avatar} icon={user?.name?.[0] || <User />} />
         <AvatarFrame size={40} decor={user?.decor?.frame} />

@@ -1,3 +1,5 @@
+import { PinButton } from "./social";
+import { audioService } from "../services/AudioService";
 import { useEffect, useRef, useState } from "react";
 import {
   Heart,
@@ -81,6 +83,69 @@ function parse(text: string): Line[] {
     })
     .sort((a, b) => a.at - b.at);
 }
+function Karaoke({
+  text,
+  duration,
+  elapsed,
+}: {
+  text: string;
+  duration: number;
+  elapsed: number;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const running = player((s) => s.isPlaying),
+    sound = player((s) => s.sound);
+  const rate =
+    sound.mode === "Своя"
+      ? sound.custom
+      : sound.mode === "Speed"
+        ? 1.5
+        : sound.mode === "Slowed"
+          ? 0.5
+          : 1;
+  useEffect(() => {
+    const start = performance.now(),
+      offset = elapsed - player.getState().progress;
+    let frame = 0;
+    const words = Array.from(ref.current!.children) as HTMLElement[];
+    const length = words.reduce((n, node) => n + node.textContent!.length, 0);
+    function draw() {
+      const time = audioService.lyricTime;
+      const now =
+        time !== undefined
+          ? time + offset
+          : elapsed +
+            (running
+              ? Math.min(0.45, (performance.now() - start) / 1000) * rate
+              : 0);
+      let remaining = length * Math.min(1, now / Math.max(0.1, duration));
+      for (const node of words) {
+        const size = node.textContent!.length;
+        const x = 100 * (1 - Math.max(0, Math.min(1, remaining / size))) + "%";
+        if (node.style.backgroundPositionX !== x)
+          node.style.backgroundPositionX = x;
+        remaining -= size;
+      }
+      if (running && now < duration && performance.now() - start < 450)
+        frame = requestAnimationFrame(draw);
+    }
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [elapsed, duration, text, running, rate]);
+  return (
+    <span ref={ref}>
+      {text.split(/(\s+)/).map((w, j) =>
+        j % 2 ? (
+          w
+        ) : (
+          <span className="word" key={j}>
+            {w}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
 function Lyrics({ t }: { t: Track }) {
   const [lines, load] = useState<Line[]>(),
     p = prefs(),
@@ -158,14 +223,8 @@ function Lyrics({ t }: { t: Track }) {
             current = i === active,
             karaoke =
               p.style === "Караоке" || (p.style === "Обычный" && p.words),
-            words = text.split(/(\s+)/),
-            duration = (lines[i + 1]?.at ?? Math.min(t.duration, at + 6)) - at,
-            sung =
-              Math.max(
-                0,
-                Math.min(1, (progress - at) / Math.max(0.1, duration)),
-              ) * text.length;
-          let cursor = 0;
+            duration =
+              (lines[i + 1]?.at ?? Math.min(t.duration || at + 6, at + 6)) - at;
           return (
             <div
               role="button"
@@ -217,28 +276,15 @@ function Lyrics({ t }: { t: Track }) {
                     .setProgress(Math.max(0, at - p.offset / 1000));
               }}
             >
-              {karaoke && current
-                ? words.map((w, j) => {
-                    const amount = Math.max(
-                      0,
-                      Math.min(1, (sung - cursor) / w.length),
-                    );
-                    cursor += w.length;
-                    return j % 2 ? (
-                      w
-                    ) : (
-                      <span
-                        key={j}
-                        className="word"
-                        style={{
-                          backgroundPositionX: (1 - amount) * 100 + "%",
-                        }}
-                      >
-                        {w}
-                      </span>
-                    );
-                  })
-                : text}
+              {karaoke && current ? (
+                <Karaoke
+                  text={text}
+                  duration={duration}
+                  elapsed={progress - at}
+                />
+              ) : (
+                text
+              )}
             </div>
           );
         })
@@ -668,6 +714,7 @@ function TrackMenu({ t }: { t: Track }) {
         <AudioLines />
         Волна по треку
       </button>
+      <PinButton t={t} />
       <button className="item" onClick={() => artist(t)}>
         <ArtistPhoto key={t.id} t={t} />
         Перейти к артисту<small className="grow cut">{t.artist}</small>
@@ -730,7 +777,13 @@ export function Sheets() {
     queue = player((s) => s.queue),
     i = player((s) => s.currentTrackIndex),
     dismiss = useDismiss(back);
-  if (!sheet || sheet === "Сортировка" || sheet === "Действия") return null;
+  if (
+    !sheet ||
+    sheet === "Список друзей" ||
+    sheet === "Сортировка" ||
+    sheet === "Действия"
+  )
+    return null;
   return (
     <div className="overlay" onClick={back}>
       <section

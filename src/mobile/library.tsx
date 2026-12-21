@@ -474,17 +474,20 @@ export function Playlist({ g }: { g: Group }) {
       pl?.coverUrl || g.coverUrl,
     );
   };
+  const hero = pl
+    ? edit
+      ? banner
+      : pl.coverUrl
+    : g.coverUrl || (!liked && art(base[0]));
   const sheet = ui((s) => s.sheet);
   return (
     <>
-      {pl ? (
+      {pl || hero ? (
         <div
           className="wash playlist-banner"
           style={{
-            backgroundImage: (edit ? banner : pl.coverUrl)
-              ? 'linear-gradient(transparent 25%,var(--bg)),url("' +
-                (edit ? banner : pl.coverUrl) +
-                '")'
+            backgroundImage: hero
+              ? 'linear-gradient(transparent 25%,var(--bg)),url("' + hero + '")'
               : undefined,
           }}
         />
@@ -544,7 +547,7 @@ export function Playlist({ g }: { g: Group }) {
           </>
         )}
       </div>
-      {pl ? (
+      {pl || hero ? (
         <div className="banner-space">
           {edit && (
             <button

@@ -1,0 +1,170 @@
+.social {
+  position: relative;
+  isolation: isolate;
+  min-height: calc(100dvh - var(--top));
+  padding: 4px 3px 40px;
+}
+.social:before,
+.person-bg {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--top) - 6px) calc(-1 * var(--pad)) 0;
+  z-index: -3;
+  background:
+    radial-gradient(ellipse 120% 70% at 50% 0, #80aac842, transparent),
+    var(--bg);
+}
+.hub:before {
+  background:
+    radial-gradient(ellipse at 86% 45%, #b6874444, transparent 58%),
+    radial-gradient(ellipse at 10% 110%, #b03a453d, transparent 59%), var(--bg);
+}
+.hub .bar {
+  text-align: center;
+  letter-spacing: 0.15em;
+  color: var(--sub);
+}
+.hub > .pill {
+  margin: 28px auto;
+}
+.quiet {
+  text-align: center;
+  margin: 15vh auto 12vh;
+  max-width: 275px;
+}
+.hub .quiet {
+  margin: 6vh auto;
+}
+.quiet .pill {
+  margin: auto;
+  border: 1px solid #ffffff24;
+}
+.quiet > svg {
+  height: 42px;
+  width: 42px;
+  color: #749bc4;
+}
+.people {
+  margin: 14px 0;
+}
+.people button {
+  width: 100%;
+  padding: 11px 1px;
+  gap: 14px;
+  text-align: left;
+}
+.people .grow,
+.identity strong {
+  font-size: 1.04rem;
+}
+.people button > svg {
+  opacity: 0.5;
+  width: 16px;
+}
+.social .portrait .art {
+  width: 100%;
+  height: 100%;
+}
+.person-search {
+  border: 1px solid #ffffff20;
+  background: #ffffff06;
+  height: 51px;
+}
+.person-search input {
+  font-size: 0.9rem;
+}
+.person-bg {
+  width: calc(100% + 2 * var(--pad));
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.5;
+  mask-image: linear-gradient(black, #0007, transparent);
+}
+.person-hero {
+  position: absolute;
+  inset: calc(-1 * var(--top) - 6px) calc(-1 * var(--pad)) auto;
+  height: clamp(210px, 67vw, 355px);
+  mask-image: linear-gradient(black 55%, transparent);
+  z-index: -1;
+}
+.person-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.person .circle {
+  background: #2227;
+  color: white;
+}
+.person-pic {
+  margin: clamp(38px, 18vw, 135px) 0 25px;
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  position: relative;
+  padding-right: 42px;
+  min-height: 44px;
+}
+.identity strong {
+  font-size: 1.52rem;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.presence {
+  position: absolute;
+  right: 0;
+  width: 42px;
+}
+.presence span {
+  position: absolute;
+  bottom: 115%;
+  right: 0;
+  padding: 11px 16px;
+  white-space: nowrap;
+  border-radius: 20px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 0.85rem;
+}
+.presence span:after {
+  content: "";
+  position: absolute;
+  bottom: -4px;
+  right: 16px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.person p {
+  margin: 10px 0 20px;
+  overflow-wrap: anywhere;
+}
+.person .about {
+  white-space: pre-wrap;
+  color: inherit;
+  opacity: 0.82;
+}
+.friend-count {
+  margin: 15px 0;
+}
+.pinned {
+  width: 100%;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-radius: 24px;
+  margin: 20px 0;
+}
+.pinned .art {
+  width: 38px;
+  height: 38px;
+}
+.person > .wide {
+  margin: 12px 0;
+  border-radius: 16px;
+  height: 52px;
+}

@@ -550,6 +550,8 @@ export class AudioService {
     pocketBaseService.updateDevicePresence(null, 0, false);
   }
 
+  public get lyricTime() { return this.audio.paused ? undefined : this.audio.currentTime; }
+
   public resumeAudioContext() {
     if (this.audioCtx && this.audioCtx.state !== 'running') {
       this.audioCtx.resume().catch(() => {});

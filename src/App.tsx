@@ -1,3 +1,4 @@
+import { Friends, FindPeople, Person } from "./mobile/social";
 import { memo, useState } from "react";
 import { Welcome } from "./mobile/welcome";
 import { auth } from "./mobile/core";
@@ -33,6 +34,8 @@ import { Stats } from "./mobile/stats";
 const tabs = ["Главная", "Коллекция", "Поиск", "Настройки"] as const;
 const icons = [NavHomeIcon, NavCollectionIcon, NavSearchIcon, NavSettingsIcon];
 const pages = {
+  Друзья: Friends,
+  "Поиск друзей": FindPeople,
   Главная: Home,
   Коллекция: Collection,
   Поиск: Find,
@@ -49,7 +52,13 @@ const pages = {
 };
 const Screen = memo(function Screen({ route }: { route: Route }) {
   if (typeof route === "object")
-    return route.artist ? <Artist g={route} /> : <Playlist g={route} />;
+    return route.personId ? (
+      <Person id={route.personId} />
+    ) : route.artist ? (
+      <Artist g={route} />
+    ) : (
+      <Playlist g={route} />
+    );
   const View = pages[route];
   return <View />;
 });
@@ -181,7 +190,7 @@ export default function App() {
       {!welcome &&
         !editing &&
         !sheet &&
-        (tab >= 0 || typeof route === "object") && (
+        (tab >= 0 || (typeof route === "object" && !route.personId)) && (
           <footer data-tabs={tab >= 0} className={shrink ? "compact" : ""}>
             {!pinned && t && nav(active, true)}
             {t && <Mini t={t} />}

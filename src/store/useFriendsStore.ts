@@ -35,7 +35,7 @@ export const useFriendsStore = create<FriendsState>((set, get) => {
   let initialOutgoing: CloudUser[] = [];
 
   try {
-    const raw = localStorage.getItem(getStorageKey()) || localStorage.getItem('aura_friends_store_v2');
+    const raw = localStorage.getItem(getStorageKey());
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.friends)) {
@@ -175,6 +175,7 @@ export const useFriendsStore = create<FriendsState>((set, get) => {
 
         set({ isLoading: true });
         const cloudData = await pocketBaseService.getCloudFriendships();
+        if (useAuthStore.getState().user?.id !== currentUserId) return;
         const friendIds = new Set(cloudData.friends.map(f => f.id));
         const cleanOutgoing = cloudData.outgoing.filter(u => !friendIds.has(u.id));
         const cleanIncoming = cloudData.incoming.filter(u => !friendIds.has(u.id));

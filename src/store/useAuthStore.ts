@@ -12,8 +12,8 @@ export interface CloudUser {
   bio?: string;
   status?: string;
   profileColor?: string;
-  nicknameFont?: 'default' | 'caveat' | 'spray' | 'beastly' | 'pixel' | 'retro';
-  nicknameEffect?: 'none' | 'animated' | 'neon' | 'cartoon' | 'highlight' | '3d' | 'retro';
+  nicknameFont?: import('../utils/profileStyles').NicknameFont;
+  nicknameEffect?: import('../utils/profileStyles').NicknameEffect;
   discord?: string;
   telegram?: string;
   website?: string;

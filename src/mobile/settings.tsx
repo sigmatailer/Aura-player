@@ -49,9 +49,9 @@ import {
 } from "../utils/profileStyles";
 import { pickImage } from "../utils/mediaPicker";
 import { type CloudUser } from "../store/useAuthStore";
-import { totalsFromEvents } from "../utils/listeningTotals";
+
 import { economyFor } from "../utils/levels";
-import { useEvents } from "./events";
+import { useTotals } from "./events";
 import {
   adminService as admin,
   type UserDetails,
@@ -68,6 +68,9 @@ function ProfileCard({
 }) {
   return (
     <div className="profile panel">
+      {u?.banner && u?.bgUrl && (
+        <ProfileMedia className="profile-art" src={u.bgUrl} />
+      )}
       {(u?.banner || u?.bgUrl) && (
         <ProfileMedia className="profile-art" src={u.banner || u.bgUrl!} />
       )}
@@ -111,10 +114,9 @@ function ProfileCard({
     </div>
   );
 }
-export function Settings() {
-  const user = auth((s) => s.user),
-    [staff, allow] = useState(false),
-    totals = totalsFromEvents(useEvents()),
+export function ProgressCard({inStats=false}:{inStats?:boolean}) {
+  const synced = useTotals(),
+    totals = synced || { seconds: 0, plays: 0, completed: 0 },
     level = economyFor(totals, 0),
     tier = levelTier(level.level),
     minutes = Math.max(
@@ -126,6 +128,61 @@ export function Settings() {
             : 128),
       ),
     );
+  return (<>
+      {!synced ? (
+        <button className="xp panel" onClick={refreshStats}>
+          Загрузить прогресс
+        </button>
+      ) : (
+        <button
+          className="xp panel"
+          style={{ borderLeftColor: tier.color }}
+          onClick={inStats ? refreshStats : () => go("Статистика")}
+        >
+          <LevelShield level={level.level} size={49} />
+          <span className="grow">
+            <span className="xpTitle">
+              <strong style={{ color: tier.color }}>
+                {tier.name} · {level.level} уровень
+              </strong>
+              <small>
+                {level.isMax
+                  ? "Максимум"
+                  : formatNotes(level.into) +
+                    " / " +
+                    formatNotes(level.need) +
+                    " XP"}
+              </small>
+            </span>
+            <span className="meter">
+              <i
+                style={{
+                  width: level.progress * 100 + "%",
+                  background:
+                    "linear-gradient(90deg," +
+                    tier.color +
+                    "," +
+                    tier.color2 +
+                    ")",
+                }}
+              />
+            </span>
+            {!level.isMax && (
+              <small>
+                До {level.level + 1} уровня ≈{" "}
+                {minutes >= 60 ? Math.floor(minutes / 60) + " ч " : ""}
+                {minutes % 60} мин музыки · +{levelReward(level.level + 1)}{" "}
+                <AcoinIcon size={13} />
+              </small>
+            )}
+          </span>
+        </button>
+      )}
+  </>);
+}
+export function Settings() {
+  const user = auth((s) => s.user),
+    [staff, allow] = useState(false);
   useEffect(() => {
     allow(false);
     if (user)
@@ -149,49 +206,7 @@ export function Settings() {
   return (
     <>
       <ProfileCard u={user} />
-      <button
-        className="xp panel"
-        style={{ borderLeftColor: tier.color }}
-        onClick={() => go("Статистика")}
-      >
-        <LevelShield level={level.level} size={49} />
-        <span className="grow">
-          <span className="xpTitle">
-            <strong style={{ color: tier.color }}>
-              {tier.name} · {level.level} уровень
-            </strong>
-            <small>
-              {level.isMax
-                ? "Максимум"
-                : formatNotes(level.into) +
-                  " / " +
-                  formatNotes(level.need) +
-                  " XP"}
-            </small>
-          </span>
-          <span className="meter">
-            <i
-              style={{
-                width: level.progress * 100 + "%",
-                background:
-                  "linear-gradient(90deg," +
-                  tier.color +
-                  "," +
-                  tier.color2 +
-                  ")",
-              }}
-            />
-          </span>
-          {!level.isMax && (
-            <small>
-              До {level.level + 1} уровня ≈{" "}
-              {minutes >= 60 ? Math.floor(minutes / 60) + " ч " : ""}
-              {minutes % 60} мин музыки · +{levelReward(level.level + 1)}{" "}
-              <AcoinIcon size={13} />
-            </small>
-          )}
-        </span>
-      </button>
+      <ProgressCard />
       <p>Профиль</p>
       {list([
         ["Аккаунт", KeyRound],
@@ -403,7 +418,12 @@ export function Profile() {
             busy(true);
             try {
               if (auth.getState().user?.id !== u.id) return;
-              const result = await cloud.updateProfile(u);
+              const diff = Object.fromEntries(
+                Object.entries(u).filter(
+                  ([k, v]) => v !== account?.[k as keyof CloudUser],
+                ),
+              );
+              const result = await cloud.updateProfile(diff);
               if (changed) {
                 await cloud.saveCloudCustomization(u.id, { decor: u.decor });
                 auth.getState().updateUser({ decor: u.decor });
