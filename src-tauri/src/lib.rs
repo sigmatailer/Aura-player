@@ -1,6 +1,7 @@
 mod matched_audio;
 mod audio_check;
 mod yandex_audio;
+mod yandex_web;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::sync::Mutex;
@@ -578,14 +579,13 @@ fn format_yandex_auth_header(token: &str) -> String {
 
 #[tauri::command]
 async fn yandex_api_request(url: String, token: String) -> Result<String, String> {
+    let url = yandex_web::api_url(&url)?;
     let client = reqwest::Client::builder()
-        .user_agent("YandexMusicAndroid/24023231")
         .build()
         .map_err(|e| e.to_string())?;
 
     let trimmed_token = token.trim();
-    let mut req = client.get(&url)
-        .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231");
+    let mut req = yandex_web::headers(client.get(url.clone()));
 
     if !trimmed_token.is_empty() {
         req = req.header("Authorization", format_yandex_auth_header(trimmed_token));
@@ -597,8 +597,7 @@ async fn yandex_api_request(url: String, token: String) -> Result<String, String
 
     // If unauthorized / invalid token, automatically retry WITHOUT token!
     if (status.as_u16() == 401 || text.contains("\"error\":\"not-authorized\"") || text.contains("\"error\":\"Unauthorized\"")) && !trimmed_token.is_empty() {
-        if let Ok(retry_resp) = client.get(&url)
-            .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+        if let Ok(retry_resp) = yandex_web::headers(client.get(url))
             .send().await {
             if let Ok(retry_text) = retry_resp.text().await {
                 return Ok(retry_text);
@@ -611,14 +610,13 @@ async fn yandex_api_request(url: String, token: String) -> Result<String, String
 
 #[tauri::command]
 async fn yandex_api_post(url: String, token: String, body: String) -> Result<String, String> {
+    let url = yandex_web::api_url(&url)?;
     let client = reqwest::Client::builder()
-        .user_agent("YandexMusicAndroid/24023231")
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client.post(&url)
+    let resp = yandex_web::headers(client.post(url))
         .header("Authorization", format_yandex_auth_header(&token))
-        .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(body)
         .send().await.map_err(|e| e.to_string())?;
@@ -641,36 +639,32 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
     }
     if token.trim().is_empty() { return Err("auth_required".into()); }
     let client = reqwest::Client::builder()
-        .user_agent("YandexMusicAndroid/24023231")
         .connect_timeout(Duration::from_secs(4))
         .build().map_err(|_| "network")?;
 
     let primary = timeout(Duration::from_secs(12),
-        yandex_audio::fetch(&client, id, &token, duration)).await.unwrap_or(Err("network"));
+        web_yandex_mp3(&client, id, &token, duration)).await.unwrap_or(Err("network"));
     let bytes = yandex_audio::resolve(primary, async {
-        timeout(Duration::from_secs(9), legacy_yandex_mp3(&client, id, &token, duration))
-            .await.unwrap_or(Err("network".into()))
+        timeout(Duration::from_secs(9), yandex_audio::fetch(&client, id, &token, duration))
+            .await.unwrap_or(Err("network")).map_err(String::from)
     }).await?;
     tokio::fs::write(&file_path, bytes).await.map_err(|_| "cache_write")?;
     Ok(format!("local:{}", file_path.to_string_lossy()))
 }
 
-async fn legacy_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str, duration: Option<f64>) -> Result<Vec<u8>, String> {
-    // 1. Get download info
-    let info_url = format!("https://api.music.yandex.net/tracks/{}/download-info", track_id);
-    let resp = client.get(&info_url)
-        .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+async fn web_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str, duration: Option<f64>) -> Result<Vec<u8>, &'static str> {
+    let resp = yandex_web::download(client, track_id)
         .header("Authorization", format_yandex_auth_header(token))
         .send().await.map_err(|_| "network")?;
         
     yandex_audio::status(resp.status().as_u16())?;
     let info_json: serde_json::Value = resp.json().await.map_err(|_| "network")?;
     if matches!(info_json["error"]["name"].as_str(), Some("Unauthorized" | "not-authorized")) {
-        return Err("auth_required".into());
+        return Err("auth_required");
     }
     let result_array = info_json.get("result").and_then(|v| v.as_array()).ok_or("No result array in download-info")?;
     if result_array.is_empty() {
-        return Err("Empty download-info result".to_string());
+        return Err("Empty download-info result");
     }
     
     // Pick highest bitrate mp3 (filter out preview, find max bitrateInKbps e.g. 320)
@@ -695,11 +689,13 @@ async fn legacy_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str
     
     // If no full track is available (only 30s preview), signal preview_only for full audio fallback
     if best_url.is_empty() {
-        return Err("preview_only".to_string());
+        return Err("preview_only");
     }
     
     // 2. Fetch the XML from downloadInfoUrl
-    let xml_resp = client.get(&best_url).send().await.map_err(|_| "network")?.text().await.map_err(|_| "network")?;
+    let xml_resp = yandex_web::web(client.get(yandex_web::xml_url(&best_url)?))
+        .send().await.map_err(|_| "network")?.error_for_status().map_err(|_| "network")?
+        .text().await.map_err(|_| "network")?;
     
     // Parse XML manually since it's very simple
     // <download-info><host>...</host><path>...</path><ts>...</ts><s>...</s></download-info>
@@ -709,7 +705,7 @@ async fn legacy_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str
     let s = xml_resp.split("<s>").nth(1).and_then(|s| s.split("</s>").next()).unwrap_or("");
     
     if host.is_empty() || !path.starts_with('/') || ts.is_empty() || s.is_empty() {
-        return Err("network".into());
+        return Err("network");
     }
     
     // 3. Generate MD5 hash
@@ -720,9 +716,9 @@ async fn legacy_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str
     // 4. Construct final MP3 URL
     let final_url = format!("https://{}/get-mp3/{}/{}{}", host, hash, ts, path);
     
-    let bytes = client.get(&final_url).send().await.map_err(|_| "network")?
+    let bytes = yandex_web::web(client.get(&final_url)).send().await.map_err(|_| "network")?
         .error_for_status().map_err(|_| "network")?.bytes().await.map_err(|_| "network")?;
-    if !audio_check::matches(&bytes,duration) {return Err("wrong_audio".into())}
+    if !audio_check::matches(&bytes,duration) {return Err("wrong_audio")}
     Ok(bytes.to_vec())
 }
 

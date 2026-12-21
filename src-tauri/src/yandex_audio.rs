@@ -100,10 +100,8 @@ pub async fn fetch(
         .append_pair("codecs", codecs)
         .append_pair("transports", transports)
         .append_pair("sign", &sign);
-    let resp = client
-        .get(api)
+    let resp = super::yandex_web::headers(client.get(api))
         .header("Authorization", format_yandex_auth_header(token))
-        .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
         .send()
         .await
         .map_err(|_| "network")?;
@@ -117,7 +115,7 @@ pub async fn fetch(
         return Err("auth_required");
     }
     for url in sources(&json["result"], id)?.into_iter().take(2) {
-        let Ok(response) = client.get(url).send().await else {
+        let Ok(response) = super::yandex_web::web(client.get(url)).send().await else {
             continue;
         };
         if !response.status().is_success() {
@@ -133,11 +131,11 @@ pub async fn fetch(
     Err("network")
 }
 
-// The file-info endpoint can reject a request even when download-info
+// The download-info endpoint can reject a request even when file-info
 // offers an authorized full MP3. Never retry a bad session or a rate limit.
 pub async fn resolve<F>(
     primary: Result<Vec<u8>, &'static str>,
-    legacy: F,
+    secondary: F,
 ) -> Result<Vec<u8>, String>
 where
     F: std::future::Future<Output = Result<Vec<u8>, String>>,
@@ -147,12 +145,12 @@ where
         Err(reason @ ("auth_required" | "rate_limit")) => return Err(reason.into()),
         Err(reason) => reason,
     };
-    match legacy.await {
+    match secondary.await {
         Err(e) if matches!(e.as_str(), "auth_required" | "rate_limit") => Err(e),
         Err(e) if e == "access_denied" && reason == "access_denied" => Err("both_denied".into()),
-        Err(e) if e == "access_denied" => Err("download_denied".into()),
+        Err(e) if e == "access_denied" => Err("file_info_denied".into()),
         Err(e) if e == "wrong_audio" || reason == "wrong_audio" => Err("wrong_audio".into()),
-        Err(_) if reason == "access_denied" => Err("file_info_denied".into()),
+        Err(_) if reason == "access_denied" => Err("download_denied".into()),
         result => result,
     }
 }
@@ -186,7 +184,7 @@ mod tests {
             ("wrong_audio", "wrong_audio"),
             ("auth_required", "auth_required"),
             ("rate_limit", "rate_limit"),
-            ("network", "file_info_denied"),
+            ("network", "download_denied"),
         ] {
             assert_eq!(
                 resolve(Err(denied), async { Err(error.into()) }).await,

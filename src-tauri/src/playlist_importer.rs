@@ -130,8 +130,7 @@ pub async fn parse_yandex_music(url: &str) -> Result<ExternalPlaylistData, Strin
         let uuid = &caps[1];
         let api_url = format!("https://api.music.yandex.net/playlist/{}", uuid);
 
-        let resp = client.get(&api_url)
-            .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+        let resp = crate::yandex_web::headers(client.get(&api_url))
             .send().await.map_err(|e| e.to_string())?;
 
         let text = resp.text().await.map_err(|e| e.to_string())?;
@@ -148,8 +147,7 @@ pub async fn parse_yandex_music(url: &str) -> Result<ExternalPlaylistData, Strin
         let kind = &caps[2];
         let api_url = format!("https://api.music.yandex.net/users/{}/playlists/{}", user, kind);
 
-        let resp = client.get(&api_url)
-            .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+        let resp = crate::yandex_web::headers(client.get(&api_url))
             .send().await.map_err(|e| e.to_string())?;
 
         let text = resp.text().await.map_err(|e| e.to_string())?;
@@ -166,8 +164,7 @@ pub async fn parse_yandex_music(url: &str) -> Result<ExternalPlaylistData, Strin
             let album_id = &caps[1];
             let api_url = format!("https://api.music.yandex.net/albums/{}/with-tracks", album_id);
 
-            let resp = client.get(&api_url)
-                .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+            let resp = crate::yandex_web::headers(client.get(&api_url))
                 .send().await.map_err(|e| e.to_string())?;
 
             let text = resp.text().await.map_err(|e| e.to_string())?;
@@ -264,8 +261,7 @@ pub async fn parse_yandex_music(url: &str) -> Result<ExternalPlaylistData, Strin
             let artist_id = &caps[1];
             let api_url = format!("https://api.music.yandex.net/artists/{}/tracks?page=0&pageSize=100", artist_id);
 
-            let resp = client.get(&api_url)
-                .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
+            let resp = crate::yandex_web::headers(client.get(&api_url))
                 .send().await.map_err(|e| e.to_string())?;
 
             let text = resp.text().await.map_err(|e| e.to_string())?;
