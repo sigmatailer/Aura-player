@@ -23,6 +23,18 @@ export function summary(rows: ListeningEvent[]): ListenStats {
   const { plays, seconds, completed } = totalsFromEvents(rows);
   return { plays, seconds, completed };
 }
+// Desktop publishes totals that include time heard before the current track finishes.
+// A snapshot can cover the event list or trail it. Never add both histories together.
+export function progress(rows:ListeningEvent[], snapshot?:ListenStats) {
+  const events=summary(rows);
+  if(!snapshot || snapshot.plays<events.plays || snapshot.seconds<events.seconds) return events;
+  return {plays:snapshot.plays, seconds:snapshot.seconds, completed:Math.max(events.completed,snapshot.completed)};
+}
+export function desktopStats(data:any):ListenStats|undefined {
+  const plays=Number(data?.totalPlays),seconds=Number(data?.totalSeconds),completed=Number(data?.completedPlays||0);
+  if(![plays,seconds,completed].every(x=>Number.isSafeInteger(x)&&x>=0)||completed>plays)return;
+  return {plays,seconds,completed};
+}
 export const cacheKey = (id: string) => "aura-level-v1-" + id;
 export function lastTotals(id: string): ListenStats | undefined {
   try {

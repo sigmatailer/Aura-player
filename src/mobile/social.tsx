@@ -1,3 +1,4 @@
+import { useDismiss } from "./useDismiss";
 import { useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -44,7 +45,7 @@ import { economyFor } from "../utils/levels";
 import { useFriendsStore as friends } from "../store/useFriendsStore";
 import type { CloudUser } from "../store/useAuthStore";
 import { pocketBaseService as cloud } from "../services/PocketBaseService";
-import { getPerson, listens, summary, mergeAccount } from "./accountData";
+import { getPerson, listens, progress, desktopStats, mergeAccount } from "./accountData";
 import { useTotals } from "./events";
 import "./names.css";
 import "./social.css";
@@ -148,9 +149,7 @@ export function Friends() {
           <People items={f.outgoingRequests} />
         </>
       )}
-      <button className="pill" onClick={back}>
-        На главную
-      </button>
+
     </div>
   );
 }
@@ -348,6 +347,7 @@ export function Person({ id }: { id: string }) {
     [stats, calc] = useState<typeof own>(),
     [revision, reload] = useState(0);
   const sheet = ui((s) => s.sheet);
+  const dismiss = useDismiss(back);
   useEffect(() => {
     let live = true;
     const refresh = () => {
@@ -368,8 +368,8 @@ export function Person({ id }: { id: string }) {
           );
       });
       if (!self)
-        listens(id)
-          .then((rows) => live && calc(summary(rows)))
+        Promise.all([listens(id), cloud.getCloudCustomization(id)])
+          .then(([rows,data]) => live && calc(progress(rows,desktopStats(data?.analytics))))
           .catch(() => {});
     };
     refresh();
@@ -427,9 +427,9 @@ export function Person({ id }: { id: string }) {
       <div className="identity">
         <Nick u={u} />
         {totals && (
-          <LevelShield level={economyFor(totals, 0).level} size={28} />
+          <LevelShield level={economyFor(totals, 0).level} size={30} />
         )}
-        <BadgeRow decor={u.decor} />
+        <BadgeRow className="name-badge" decor={u.decor} />
         <button
           className="presence"
           aria-label="Активность"
@@ -508,6 +508,7 @@ export function Person({ id }: { id: string }) {
             className="sheet"
             role="dialog"
             aria-label="Друзья"
+            {...dismiss}
             onClick={(e) => e.stopPropagation()}
           >
             <h2>Друзья</h2>

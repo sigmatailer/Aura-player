@@ -80,7 +80,8 @@ function ProfileCard({
           <Art round url={u?.avatar} icon={u?.name?.[0] || <User />} />
           <AvatarFrame size={66} decor={u?.decor?.frame} />
         </span>
-        <span className="grow cut">
+        <span className="grow">
+          <span className="profile-name">
           <strong
             style={{
               color: u?.profileColor,
@@ -90,7 +91,7 @@ function ProfileCard({
           >
             {u?.name || u?.username || "Гость"}
           </strong>
-          <BadgeRow decor={u?.decor} />
+          <BadgeRow className="name-badge" decor={u?.decor} /></span>
           {u && (
             <small>
               @{u.username} {u.accountNumber ? " · #" + u.accountNumber : ""}

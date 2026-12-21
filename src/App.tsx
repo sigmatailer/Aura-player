@@ -70,7 +70,7 @@ export default function App() {
   const { stack, compact, editing, full, sheet, message } = ui(),
     depth = stack.length - 1,
     route = stack[depth],
-    tab = tabs.findIndex((x) => x === route);
+    tab = route === "Друзья" ? 0 : tabs.findIndex((x) => x === route);
   const t = player((s) => s.queue[s.currentTrackIndex]),
     playing = player((s) => s.isPlaying),
     p = prefs();
@@ -87,6 +87,8 @@ export default function App() {
     };
   }, [stack, depth]);
   useEffect(() => {
+    const audioError = (e:Event) => toast((e as CustomEvent<string>).detail);
+    window.addEventListener("aura-audio-error",audioError);
     const failure = listen<string>("yandex-error", (e) => {
       window.dispatchEvent(new Event("aura-ya-end"));
       toast(e.payload);
@@ -101,6 +103,7 @@ export default function App() {
     };
     window.addEventListener("keydown", key);
     return () => {
+      window.removeEventListener("aura-audio-error",audioError);
       failure.then((fn) => fn?.());
       off.then((fn) => fn?.());
       window.removeEventListener("keydown", key);
@@ -123,7 +126,7 @@ export default function App() {
   );
   const pinned =
     typeof route === "object" &&
-    (route.artist ||
+    (route.personId || route.artist ||
       (route.id && route.id !== "cache") ||
       route.remote?.includes("/playlists/"));
   const shrink = compact && !pinned && p.nav === "Плавающие" && !!t;
@@ -138,7 +141,7 @@ export default function App() {
         aria-current={tab === i ? "page" : undefined}
         onClick={() => {
           if (shrink && i === active) set({ compact: false });
-          else if (tab === i) {
+          else if (route !== "Друзья" && tab === i) {
             main.current?.scrollTo({ top: 0, behavior: "smooth" });
             set({ compact: false });
           } else go(tabs[i], true);
@@ -190,7 +193,7 @@ export default function App() {
       {!welcome &&
         !editing &&
         !sheet &&
-        (tab >= 0 || (typeof route === "object" && !route.personId)) && (
+        (tab >= 0 || typeof route === "object") && (
           <footer data-tabs={tab >= 0} className={shrink ? "compact" : ""}>
             {!pinned && t && nav(active, true)}
             {t && <Mini t={t} />}

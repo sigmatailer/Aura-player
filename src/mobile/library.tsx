@@ -1,3 +1,4 @@
+import { useDismiss } from "./useDismiss";
 import { run } from "./core";
 import { ImagePlus } from "lucide-react";
 import { pickImage } from "../utils/mediaPicker";
@@ -480,6 +481,7 @@ export function Playlist({ g }: { g: Group }) {
       : pl.coverUrl
     : g.coverUrl || (!liked && art(base[0]));
   const sheet = ui((s) => s.sheet);
+  const dismiss = useDismiss(back);
   return (
     <>
       {pl || hero ? (
@@ -705,7 +707,7 @@ export function Playlist({ g }: { g: Group }) {
       )}
       {sheet === "Сортировка" && (
         <div className="overlay" onClick={back}>
-          <section className="sheet">
+          <section {...dismiss} className="sheet">
             <div className="panel">
               {sorts.map((x, i) => (
                 <button className="item" key={x} onClick={() => sort(i)}>
@@ -720,7 +722,7 @@ export function Playlist({ g }: { g: Group }) {
       )}
       {sheet === "Действия" && (
         <div className="overlay" onClick={back}>
-          <section className="sheet" onClick={(e) => e.stopPropagation()}>
+          <section {...dismiss} className="sheet" onClick={(e) => e.stopPropagation()}>
             <h2>{pl?.name || g.name}</h2>
             <small>{count(base.length)}</small>
             {pl && confirmDelete ? (

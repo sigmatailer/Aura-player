@@ -1,3 +1,4 @@
+import { profileUrl } from "../utils/profileUrl";
 import { ProfileMedia } from "../components/ProfileMedia";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -45,6 +46,7 @@ export function Art({
   icon?: ReactNode;
   large?: boolean;
 }) {
+  if(url) url=profileUrl(url);
   const [src, show] = useState("");
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {

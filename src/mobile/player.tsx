@@ -1,3 +1,4 @@
+import { useDismiss } from "./useDismiss";
 import { PinButton } from "./social";
 import { audioService } from "../services/AudioService";
 import { useEffect, useRef, useState } from "react";
@@ -378,58 +379,6 @@ export function Mini({ t }: { t: Track }) {
       <Toggle />
     </div>
   );
-}
-function useDismiss(close: () => void, horizontal?: (dx: number) => void) {
-  const origin = useRef<number[]>([]),
-    timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  function restore(el: HTMLElement, exit = false) {
-    el.style.transition = "transform .34s cubic-bezier(.22,.75,.22,1)";
-    el.style.transform = exit ? "translateY(105dvh)" : "";
-    if (exit) {
-      el.style.pointerEvents = "none";
-      timer.current = window.setTimeout(
-        close,
-        document.documentElement.classList.contains("still") ? 0 : 340,
-      );
-    }
-    origin.current = [];
-  }
-  return {
-    onTouchStart(e: React.TouchEvent<HTMLElement>) {
-      const t = e.touches[0];
-      origin.current =
-        (e.target as Element).closest("input,.lyrics") ||
-        e.currentTarget.scrollTop > 0
-          ? []
-          : [t.clientX, t.clientY, performance.now()];
-    },
-    onTouchMove(e: React.TouchEvent<HTMLElement>) {
-      const el = e.currentTarget,
-        t = e.touches[0],
-        dy = t.clientY - origin.current[1];
-      if (dy <= 0 && origin.current.length) el.style.transform = "";
-      else if (dy > 0 && dy > Math.abs(t.clientX - origin.current[0])) {
-        el.style.transition = "none";
-        el.style.transform = "translate3d(0," + dy + "px,0)";
-      }
-    },
-    onTouchCancel(e: React.TouchEvent<HTMLElement>) {
-      restore(e.currentTarget);
-    },
-    onTouchEnd(e: React.TouchEvent<HTMLElement>) {
-      if (!origin.current.length) return;
-      const t = e.changedTouches[0],
-        dx = t.clientX - origin.current[0],
-        dy = t.clientY - origin.current[1],
-        dt = performance.now() - origin.current[2];
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) horizontal?.(dx);
-      restore(
-        e.currentTarget,
-        dy > Math.abs(dx) && (dy > 86 || (dy > 36 && dt < 200)),
-      );
-    },
-  };
 }
 function ArtistPhoto({ t }: { t: Track }) {
   const [src, show] = useState(t.artistImage);

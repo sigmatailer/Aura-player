@@ -1,7 +1,7 @@
 import { ProgressCard } from "./settings";
 import { useEffect, useState } from "react";
 import { Share2 } from "lucide-react";
-import { art, player, share } from "./core";
+import { art, player, share, search, cover } from "./core";
 import { Art, Header, Tabs } from "./common";
 import { useEvents, useSyncStatus, refreshStats } from "./events";
 import {
@@ -11,6 +11,52 @@ import {
 import { extractTrackTheme } from "../utils/trackColorExtractor";
 import { useFriendsStore } from "../store/useFriendsStore";
 
+const portraits = new Map<string,Promise<string>>();
+function artistImage(name:string) {
+  const key=name.toLocaleLowerCase();
+  const cached=portraits.get(key);
+  if(cached)return cached;
+  const task=search(name,"artist").then(data=>cover(data.artists?.results?.find((x:any)=>x.name?.toLocaleLowerCase()===key))).catch(()=>"");
+  portraits.set(key,task);
+  task.then(url=>{if(!url)portraits.delete(key)});
+  return task;
+}
+function StatArt({name,fallback}:{name?:string;fallback?:string|null}){
+  const first=name?.split(",")[0].trim() || "";
+  const local=player(s=>s.history.find(x=>x.artistImage && x.artist.split(",")[0].trim()===first)?.artistImage);
+  const [url,setUrl]=useState("");
+  useEffect(()=>{
+    let live=true;
+    setUrl("");
+    if(first&&!local)void artistImage(first).then(x=>{if(live)setUrl(x)});
+    return ()=>{live=false};
+  },[first,local]);
+  return <Art round url={local||url||fallback} icon={first[0]?.toUpperCase()}/>;
+}
+function StatCover({track,local}:{track?:ReturnType<typeof top>[number];local?:string|null}){
+  const [url,setUrl]=useState("");
+  const id=track?.trackId,title=track?.title,artist=track?.artist;
+  useEffect(()=>{
+    let live=true;
+    setUrl("");
+    if(local||!title||!artist)return;
+    const key="track:"+JSON.stringify([id,title,artist]);
+    let task=portraits.get(key);
+    if(!task){
+      task=search(artist+" "+title,"track").then(data=>{
+        const tracks=data.tracks?.results||[];
+        return cover(tracks.find((x:any)=>"ya_"+x.id===id)||tracks.find((x:any)=>
+          x.title?.toLowerCase()===title.toLowerCase()&&x.artists?.some((a:any)=>a.name.toLowerCase()===artist.split(",")[0].trim().toLowerCase())
+        ));
+      }).catch(()=>"");
+      portraits.set(key,task);
+      task.then(url=>{if(!url)portraits.delete(key)});
+    }
+    task.then(url=>{if(live)setUrl(url)});
+    return ()=>{live=false};
+  },[id,title,artist,local]);
+  return <Art url={local||url}/>;
+}
 const minutes = (s: number) =>
   s >= 3600
     ? Math.floor(s / 3600) + " ч " + Math.floor((s % 3600) / 60) + " мин"
@@ -177,7 +223,7 @@ export function Stats() {
           <div key={i}>
             <h3>{i ? "Трек" : "Артист"}</h3>
             <div className="panel stats cut">
-              <Art round={!i} url={pic(x)} />
+              {!i ? <StatArt name={x?.title} fallback={pic(x)} /> : <StatCover track={x} local={pic(x)}/> }
               {x?.title || "Нет данных"}
               <small>{minutes(x?.seconds || 0)}</small>
             </div>
@@ -199,7 +245,7 @@ export function Stats() {
           <div className="grid">
             {names.slice(1, 11).map((x) => (
               <div key={x.title} className="track">
-                <Art round url={pic(x)} />
+                <StatArt name={x.title} fallback={pic(x)} />
                 <span className="cut">
                   {x.title}
                   <small>{minutes(x.seconds)}</small>
@@ -218,7 +264,7 @@ export function Stats() {
               <h1>{minutes(monthly.seconds)}</h1>
               {[tracks[0], people[0]].map((x, i) => (
                 <div className="item" key={i}>
-                  <Art round={!!i} url={pic(x)} />
+                  {i ? <StatArt name={x?.title} fallback={pic(x)}/> : <StatCover track={x} local={pic(x)}/> }
                   <span>
                     <small>{i ? "Артист месяца" : "Трек месяца"}</small>
                     {x?.title}
@@ -252,7 +298,7 @@ export function Stats() {
               ) : (
                 list.slice(0, 5).map((x, i) => (
                   <div className={"item " + (!i ? "winner" : "")} key={i}>
-                    <Art round={tab === "Артисты"} url={pic(x)} />
+                    {tab === "Артисты" ? <StatArt name={x.title} fallback={pic(x)}/> : <StatCover track={x} local={pic(x)}/> }
                     <span className="grow">
                       <b>{i + 1} </b>
                       {x.title}

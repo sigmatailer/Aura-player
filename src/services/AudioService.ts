@@ -19,6 +19,29 @@ export const isIOS = typeof navigator !== 'undefined' && (
 export const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 export const isMobile = isIOS || isAndroid || (typeof navigator !== 'undefined' && /Mobi|Tablet|iPad|iPhone|Android/i.test(navigator.userAgent));
 
+async function resolveStream(command:string, args:Record<string,string>) {
+  let timer=0;
+  try {
+    return await Promise.race([
+      invoke<string>(command,args),
+      new Promise<never>((_,reject)=>{
+        timer=window.setTimeout(()=>reject(Error("Stream timeout")),command==="get_yandex_stream"?22000:45000);
+      })
+    ]);
+  } finally {clearTimeout(timer)}
+}
+
+// The cache extension can be .mp3 even for a different container.
+function audioMime(bytes:Uint8Array) {
+  const magic=String.fromCharCode(...bytes.subarray(0,12));
+  if(magic.slice(4,8)==="ftyp")return "audio/mp4";
+  if(magic.startsWith("RIFF"))return "audio/wav";
+  if(magic.startsWith("fLaC"))return "audio/flac";
+  if(magic.startsWith("OggS"))return "audio/ogg";
+  if(bytes[0]===0x1a && bytes[1]===0x45)return "audio/webm";
+  return "audio/mpeg";
+}
+
 export class AudioService {
   private audio: HTMLAudioElement;
   private heard = 0;
@@ -26,6 +49,32 @@ export class AudioService {
   private currentLoadId: number = 0;
   private isLoadingTrack: boolean = false;
   private isFallingBack: boolean = false;
+  private fallbackFor = -1;
+  private failedLoad = false;
+
+  private playbackFailed(load: number, error: unknown) {
+    if (load !== this.currentLoadId) return;
+    this.isLoadingTrack = false;
+    const blocked = (error as Error)?.name === "NotAllowedError";
+    this.failedLoad = !blocked;
+    usePlayerStore.getState().setIsPlaying(false);
+    window.dispatchEvent(new CustomEvent("aura-audio-error", {detail: blocked
+      ? "Нажмите ▶ для запуска звука"
+      : "Не удалось загрузить трек. Нажмите ▶ для повтора"}));
+  }
+
+  private startSource(load: number) {
+    this.resumeAudioContext();
+    this.audio.play().catch(e => {
+      if(e.name !== 'AbortError' && e.name !== 'NotSupportedError') this.playbackFailed(load,e);
+    });
+  }
+
+  private loadTrack(track: Track, play: boolean, resume = false) {
+    const job = this._loadTrack(track,play,resume);
+    const load = this.currentLoadId;
+    void job.catch(e => this.playbackFailed(load,e));
+  }
 
   // Equalizer & Audio Graph
   private setSpace?: ReturnType<typeof createSpace>;
@@ -192,7 +241,7 @@ export class AudioService {
       const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
 
       // Intercept 29-30s preview tracks (when song is supposed to be full track)
-      if (!this.isLoadingTrack && !this.isFallingBack && dur > 0 && dur <= 35 && currentTrack && (currentTrack.duration > 45 || !currentTrack.duration || currentTrack.filePath.startsWith('yandex:'))) {
+      if (!this.isLoadingTrack && !this.isFallingBack && dur > 0 && dur <= 35 && currentTrack && (currentTrack.duration > 45 || !currentTrack.duration)) {
         console.warn(`[AudioService] Detected 29-30s preview (${dur.toFixed(1)}s vs expected ${currentTrack.duration}s). Automatically replacing with full track...`);
         this.handlePreviewFallback(currentTrack);
       }
@@ -215,9 +264,9 @@ export class AudioService {
 
       const state = usePlayerStore.getState();
       const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
-      if (currentTrack && !this.isLoadingTrack && !this.isFallingBack) {
-        console.warn('[AudioService] Playback error encountered, falling back to full audio stream for:', currentTrack.title);
-        await this.handlePreviewFallback(currentTrack);
+      if (currentTrack && !this.isLoadingTrack && !this.isFallingBack && this.audio.getAttribute("src")) {
+        const load=this.currentLoadId;
+        if(!await this.handlePreviewFallback(currentTrack)) this.playbackFailed(load,this.audio.error);
       }
     });
     
@@ -332,7 +381,7 @@ export class AudioService {
           pocketBaseService.updateDevicePresence(null, 0, false);
           return;
         }
-        this._loadTrack(currentTrack, state.isPlaying);
+        this.loadTrack(currentTrack, state.isPlaying);
         this.updateMediaSession(currentTrack, state.isPlaying);
         state.addToHistory(currentTrack);
         pocketBaseService.updateDevicePresence(currentTrack, 0, state.isPlaying);
@@ -355,16 +404,12 @@ export class AudioService {
         }
         if (state.isPlaying && state.currentTrackIndex >= 0) {
           this.resumeAudioContext();
-          if (!this.audio.src || this.audio.src === window.location.href) {
-            this._loadTrack(currentTrack!, true, true);
+          if (!currentTrack || this.isLoadingTrack) return;
+          if (this.failedLoad || this.audio.error || !this.audio.src || this.audio.src === window.location.href) {
+            this.loadTrack(currentTrack, true, true);
             return;
           }
-          const playPromise = this.audio.play();
-          if (playPromise !== undefined) {
-            playPromise.catch(e => {
-              if (e.name !== 'AbortError') console.error(e);
-            });
-          }
+          this.startSource(this.currentLoadId);
         } else {
           this.audio.pause();
         }
@@ -817,16 +862,19 @@ export class AudioService {
   }
 
   private async handlePreviewFallback(currentTrack: Track): Promise<boolean> {
-    if (this.isFallingBack) return false;
+    const generation=this.currentLoadId;
+    if (this.isFallingBack || this.fallbackFor===generation) return false;
+    this.fallbackFor=generation;
     this.isFallingBack = true;
     try {
       console.warn(`[AudioService] Handling full audio fallback for: ${currentTrack.artist} - ${currentTrack.title}`);
       const query = `${currentTrack.artist} - ${currentTrack.title}`;
       const cleanTrackId = (currentTrack.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const fallbackUrl = await invoke<string>('get_full_audio_stream', { query, trackId: cleanTrackId });
+      const fallbackUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId });
       
       const state = usePlayerStore.getState();
       const activeTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
+      if (generation!==this.currentLoadId) return false;
       if (!activeTrack || activeTrack.id !== currentTrack.id) {
         this.isFallingBack = false;
         return false;
@@ -853,10 +901,7 @@ export class AudioService {
         this.audio.addEventListener('loadedmetadata', restoreTime);
       }
 
-      if (wasPlaying) {
-        this.resumeAudioContext();
-        this.audio.play().catch(() => {});
-      }
+      if (wasPlaying && usePlayerStore.getState().isPlaying) this.startSource(generation);
       this.isFallingBack = false;
       return true;
     } catch (e) {
@@ -870,13 +915,14 @@ export class AudioService {
   private async assignSource(path:string,loadId:number) {
     const file=path.replace(/^local:/,'');
     const remote=/^https?:/i.test(file);
-    let src=remote || file.startsWith('blob:') ? file : convertFileSrc(file);
+    const direct=/^(blob:|data:|asset:|https?:\/\/asset.localhost\/)/i.test(file);
+    let src=remote || direct ? file : convertFileSrc(file);
     let owned:string|undefined;
-    if (isMobile && !file.startsWith('blob:')) {
+    if (isMobile && !direct) {
       try {
         const bytes=remote ? new Uint8Array(await invoke<number[]>('download_audio_temp',{url:file})) : await readFile(file);
         if(loadId!==this.currentLoadId) return false;
-        owned=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+        owned=URL.createObjectURL(new Blob([bytes],{type:audioMime(bytes)}));
         src=owned;
       } catch {
         // Fall back to the original source if the file is outside the app's cache.
@@ -885,6 +931,7 @@ export class AudioService {
     if(loadId!==this.currentLoadId) return false;
     this.audio.crossOrigin = null;
     this.audio.src=src;
+    if(isIOS) this.audio.load();
     if(this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
     this.ownedUrl=owned;
     return true;
@@ -893,6 +940,8 @@ export class AudioService {
   private async _loadTrack(track: Track, play: boolean, isResume: boolean = false) {
     // Increment load generation ID for concurrency/race condition protection
     const loadId = ++this.currentLoadId;
+    this.failedLoad=false;
+    this.isFallingBack=false;
     this.isLoadingTrack = true;
 
     // Stop old audio without destroying the native media session pipeline on iOS!
@@ -903,6 +952,14 @@ export class AudioService {
       this.audio.load();
     }
 
+    // Start the media element inside the gesture, before asynchronous native IO on iOS.
+    if (isIOS && play && !this.audio.getAttribute("src")) {
+      this.audio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA";
+      void this.audio.play().catch(()=>{});
+    }
+    const yaId = /^ya_(\d+)/.exec(track.id)?.[1];
+    if(yaId && !/^(yandex:|https?:|data:)/.test(track.filePath || "") && (!track.filePath?.startsWith("blob:") || track.album==="Yandex Music"))
+      track={...track,filePath:"yandex:"+yaId};
     let isYandex = track.filePath.startsWith('yandex:');
     let trackId = '';
     
@@ -915,7 +972,10 @@ export class AudioService {
 
     // Check if track is already cached locally (for offline playback or deleted local file)
     let cachedLocalPath = track.cachedFilePath;
-    if (!cachedLocalPath) {
+    if (isMobile && isYandex) {
+      // iOS container paths change after an update. Resolve the file in the current sandbox.
+      cachedLocalPath = await invoke<string>("get_cached_track_path", {trackId:track.id}).catch(()=>undefined);
+    } else if (!cachedLocalPath) {
       const cacheInfo = useCacheStore.getState().cachedTracks[track.id];
       if (cacheInfo?.cachedPath) {
         cachedLocalPath = cacheInfo.cachedPath;
@@ -929,8 +989,8 @@ export class AudioService {
       }
     }
 
+    if (loadId !== this.currentLoadId) return;
     if (cachedLocalPath) {
-      if (loadId !== this.currentLoadId) return;
       this.audio.removeAttribute('crossorigin');
       this.audio.crossOrigin = null;
       if (!await this.assignSource(cachedLocalPath,loadId)) return;
@@ -941,7 +1001,7 @@ export class AudioService {
 
         if (yaToken) {
           try {
-            audioUrl = await invoke<string>('get_yandex_stream', { 
+            audioUrl = await resolveStream('get_yandex_stream', {
               trackId, token: yaToken 
             });
           } catch (yaErr: any) {
@@ -950,10 +1010,11 @@ export class AudioService {
         }
 
         // If Yandex gave no full stream (no Plus, preview_only, or unauthorized), seamlessly fallback to full audio stream
+        if (loadId !== this.currentLoadId) return;
         if (!audioUrl) {
           const query = `${track.artist} - ${track.title}`;
           const cleanTrackId = (track.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-          audioUrl = await invoke<string>('get_full_audio_stream', { query, trackId: cleanTrackId });
+          audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId });
         }
 
         // Race condition check: If a newer track load started while waiting, abort!
@@ -980,8 +1041,7 @@ export class AudioService {
         }
       } catch (err) {
         if (loadId === this.currentLoadId) {
-          this.isLoadingTrack = false;
-          console.error("Failed to load yandex stream", err);
+          this.playbackFailed(loadId,err);
         }
         return;
       }
@@ -1012,15 +1072,7 @@ export class AudioService {
     }
     
     const shouldPlay = usePlayerStore.getState().isPlaying;
-    if (shouldPlay && loadId === this.currentLoadId) {
-      this.resumeAudioContext();
-      const playPromise = this.audio.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(e => {
-          if (e.name !== 'AbortError') console.error(e);
-        });
-      }
-    }
+    if (shouldPlay && loadId === this.currentLoadId) this.startSource(loadId);
     this.updateMediaSession(track, shouldPlay);
   }
 

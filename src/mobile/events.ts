@@ -1,7 +1,7 @@
 import {
   mergeAccount,
   listens,
-  summary,
+  summary, progress, desktopStats,
   lastTotals,
   cacheKey,
 } from "./accountData";
@@ -52,10 +52,12 @@ export function useMobileSync() {
       const seen = new Set(remote.map(stamp).filter(Boolean));
       const rows = [
         ...remote,
-        ...history().filter((x) => !seen.has(stamp(x))),
+        ...history().filter((x) => (!id || x.user === id) && !seen.has(stamp(x))),
       ].map((x) => ({ ...x, at: stamp(x) }));
       const saved = lastTotals(owner);
-      const totals = !id || remote.length ? summary(rows) : saved?.plays ? saved : fallback || (confirmed ? summary(rows) : saved);
+      const totals = !id ? summary(rows)
+        : !confirmed ? saved || fallback
+        : progress(rows, fallback);
       if (id && confirmed && totals?.plays)
         try {
           localStorage.setItem(cacheKey(owner), JSON.stringify(totals));
@@ -81,12 +83,8 @@ export function useMobileSync() {
       if (!alive || !data || auth.getState().user?.id !== id) return;
       const current = auth.getState().user!;
       const base = record ? cloud.formatUserRecord(record) : current;
-      if (!remote.length && data.analytics?.totalPlays) {
-        fallback = {
-          plays: data.analytics.totalPlays,
-          seconds: data.analytics.totalSeconds || 0,
-          completed: data.analytics.completedPlays || 0,
-        };
+      if(profile !== undefined) {
+        fallback = desktopStats(data.analytics);
         render();
       }
       const next = mergeAccount(base, data);
@@ -142,7 +140,7 @@ export function useMobileSync() {
     state.setState({ status: "" });
     render();
     void refresh();
-    const timer = setInterval(refresh, 60000);
+    const timer = setInterval(refresh, 30000);
     let unsub: (() => void) | undefined;
     let delay = 0;
     if (id)
