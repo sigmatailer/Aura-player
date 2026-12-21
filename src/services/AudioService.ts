@@ -25,7 +25,7 @@ async function resolveStream(command:string, args:Record<string,string|number>) 
     return await Promise.race([
       invoke<string>(command,args),
       new Promise<never>((_,reject)=>{
-        timer=window.setTimeout(()=>reject(Error("Stream timeout")),command==="get_yandex_stream"?16000:35000);
+        timer=window.setTimeout(()=>reject(Error("Stream timeout")),command==="get_yandex_stream"?24000:35000);
       })
     ]);
   } finally {clearTimeout(timer)}
@@ -50,17 +50,23 @@ export class AudioService {
   private isLoadingTrack: boolean = false;
   private isFallingBack: boolean = false;
   private fallbackFor = -1;
+  private assignedLoad = -1;
+  private notifiedFallback = -1;
   private failedLoad = false;
   private invalidSource = false;
 
   private playbackFailed(load: number, error: unknown) {
     if (load !== this.currentLoadId) return;
     this.isLoadingTrack = false;
+    const reason = error instanceof Error ? error.message : String(error);
     const blocked = (error as Error)?.name === "NotAllowedError";
     this.failedLoad = !blocked;
     usePlayerStore.getState().setIsPlaying(false);
     window.dispatchEvent(new CustomEvent("aura-audio-error", {detail: blocked
       ? "Нажмите ▶ для запуска звука"
+      : reason === "auth_required" ? "Войдите в Яндекс Музыку заново в настройках Aura"
+      : reason === "access_denied" ? "Яндекс Музыка отклонила запрос трека"
+      : reason === "rate_limit" ? "Слишком много запросов к Яндекс Музыке. Попробуйте позже"
       : this.invalidSource ? "Вместо песни пришёл другой файл. Совпадающую версию найти не удалось"
       : "Не удалось загрузить трек. Нажмите ▶ для повтора"}));
   }
@@ -90,6 +96,13 @@ export class AudioService {
 
   constructor() {
     this.audio = new Audio();
+    this.audio.addEventListener("playing", () => {
+      if (this.assignedLoad !== this.currentLoadId || this.fallbackFor !== this.currentLoadId || this.notifiedFallback === this.currentLoadId) return;
+      this.notifiedFallback = this.currentLoadId;
+      if (localStorage.getItem("yandex_access_token")) {
+        window.dispatchEvent(new CustomEvent("aura-audio-notice", {detail:"Играет резервный источник"}));
+      }
+    });
     this.audio.setAttribute('playsinline', 'true');
     this.audio.setAttribute('webkit-playsinline', 'true');
     (this.audio as any).playsInline = true;
@@ -243,7 +256,7 @@ export class AudioService {
       const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
 
       // Intercept 29-30s preview tracks (when song is supposed to be full track)
-      if (!this.isLoadingTrack && !this.isFallingBack && currentTrack && Number.isFinite(dur) && dur>0 &&
+      if (this.assignedLoad === this.currentLoadId && !this.failedLoad && !this.isLoadingTrack && !this.isFallingBack && currentTrack && Number.isFinite(dur) && dur>0 &&
           currentTrack.filePath?.startsWith("yandex:") && (currentTrack.duration>0 ? Math.abs(dur-currentTrack.duration)>Math.max(4,currentTrack.duration*.025) : dur<=35)) {
         const generation=this.currentLoadId;
         this.audio.pause();
@@ -253,6 +266,7 @@ export class AudioService {
     });
 
     this.audio.addEventListener('error', async () => {
+      if (this.failedLoad || this.assignedLoad !== this.currentLoadId) return;
       console.warn('Audio element error:', this.audio.error);
       // If error happened with crossOrigin, retry without crossOrigin first
       if (this.audio.crossOrigin) {
@@ -277,7 +291,7 @@ export class AudioService {
     
     this.audio.addEventListener('ended', async () => {
       // Защита от ложных срабатываний ended при сбросе src или во время переключения
-      if (this.isLoadingTrack) return;
+      if (this.failedLoad || this.isLoadingTrack || this.assignedLoad !== this.currentLoadId) return;
       if (!this.audio.src || this.audio.src === window.location.href) return;
       if (isNaN(this.audio.duration) || this.audio.duration <= 0) return;
       if (Math.abs(this.audio.currentTime - this.audio.duration) > 2) return;
@@ -928,6 +942,7 @@ export class AudioService {
     this.audio.src=src;
     if(isIOS) this.audio.load();
     if(this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+    this.assignedLoad=this.currentLoadId;
     this.ownedUrl=owned;
     return true;
   }
@@ -1000,12 +1015,14 @@ export class AudioService {
             audioUrl = await resolveStream('get_yandex_stream', {
               trackId, token: yaToken, duration:track.duration
             });
-          } catch (yaErr: any) {
+          } catch (yaErr: unknown) {
+            const reason = yaErr instanceof Error ? yaErr.message : String(yaErr);
+            if (["auth_required","access_denied","rate_limit"].includes(reason)) throw yaErr;
             if (loadId === this.currentLoadId && String(yaErr).includes('wrong_audio')) this.invalidSource=true;
           }
         }
 
-        // If Yandex gave no full stream (no Plus, preview_only, or unauthorized), seamlessly fallback to full audio stream
+        // Only try the existing alternate source for ordinary media failures.
         if (loadId !== this.currentLoadId) return;
         if (!audioUrl) {
           const query = `${track.artist} - ${track.title}`;

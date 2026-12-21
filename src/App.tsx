@@ -89,6 +89,7 @@ export default function App() {
   useEffect(() => {
     const audioError = (e:Event) => toast((e as CustomEvent<string>).detail);
     window.addEventListener("aura-audio-error",audioError);
+    window.addEventListener("aura-audio-notice",audioError);
     const failure = listen<string>("yandex-error", (e) => {
       window.dispatchEvent(new Event("aura-ya-end"));
       toast(e.payload);
@@ -104,6 +105,7 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("aura-audio-error",audioError);
+      window.removeEventListener("aura-audio-notice",audioError);
       failure.then((fn) => fn?.());
       off.then((fn) => fn?.());
       window.removeEventListener("keydown", key);

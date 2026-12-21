@@ -1,5 +1,6 @@
 mod matched_audio;
 mod audio_check;
+mod yandex_audio;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::sync::Mutex;
@@ -628,33 +629,54 @@ async fn yandex_api_post(url: String, token: String, body: String) -> Result<Str
 
 #[tauri::command]
 async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: String, duration: Option<f64>) -> Result<String, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("YandexMusicAndroid/24023231")
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let cache_dir = get_tracks_cache_dir(&app)?;
-    let file_path = cache_dir.join(format!("yandex_{}.mp3", sanitize_filename(&track_id)));
-    if valid_saved_mp3(&file_path,duration) {
+    use std::time::Duration;
+    use tokio::time::timeout;
+    let id = track_id.split(':').next().unwrap_or_default().trim();
+    if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("invalid_id".into());
+    }
+    let file_path = get_tracks_cache_dir(&app)?.join(format!("yandex_v2_{id}.mp3"));
+    if valid_saved_mp3(&file_path, duration) {
         return Ok(format!("local:{}", file_path.to_string_lossy()));
     }
+    if token.trim().is_empty() { return Err("auth_required".into()); }
+    let client = reqwest::Client::builder()
+        .user_agent("YandexMusicAndroid/24023231")
+        .connect_timeout(Duration::from_secs(4))
+        .build().map_err(|_| "network")?;
+
+    let primary = timeout(Duration::from_secs(12),
+        yandex_audio::fetch(&client, id, &token, duration)).await.unwrap_or(Err("network"));
+    let bytes = match primary {
+        Ok(bytes) => bytes,
+        Err(reason @ ("auth_required" | "access_denied" | "rate_limit")) => return Err(reason.into()),
+        Err(reason) => {
+            let legacy = timeout(Duration::from_secs(9),
+                legacy_yandex_mp3(&client, id, &token, duration)).await.unwrap_or(Err("network".into()));
+            match legacy {
+                Err(e) if reason == "wrong_audio" && matches!(e.as_str(), "network" | "preview_only") =>
+                    return Err(reason.into()),
+                other => other?,
+            }
+        }
+    };
+    tokio::fs::write(&file_path, bytes).await.map_err(|_| "cache_write")?;
+    Ok(format!("local:{}", file_path.to_string_lossy()))
+}
+
+async fn legacy_yandex_mp3(client: &reqwest::Client, track_id: &str, token: &str, duration: Option<f64>) -> Result<Vec<u8>, String> {
     // 1. Get download info
     let info_url = format!("https://api.music.yandex.net/tracks/{}/download-info", track_id);
     let resp = client.get(&info_url)
         .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
-        .header("Authorization", format_yandex_auth_header(&token))
-        .send().await.map_err(|e| e.to_string())?;
+        .header("Authorization", format_yandex_auth_header(token))
+        .send().await.map_err(|_| "network")?;
         
-    let mut info_text = resp.text().await.map_err(|e| e.to_string())?;
-    if (info_text.contains("\"error\":\"Unauthorized\"") || info_text.contains("\"error\":\"not-authorized\"")) && !token.trim().is_empty() {
-        if let Ok(retry_resp) = client.get(&info_url).send().await {
-            if let Ok(retry_text) = retry_resp.text().await {
-                info_text = retry_text;
-            }
-        }
+    yandex_audio::status(resp.status().as_u16())?;
+    let info_json: serde_json::Value = resp.json().await.map_err(|_| "network")?;
+    if matches!(info_json["error"]["name"].as_str(), Some("Unauthorized" | "not-authorized")) {
+        return Err("auth_required".into());
     }
-    let info_json: serde_json::Value = serde_json::from_str(&info_text).map_err(|e| e.to_string())?;
-    
     let result_array = info_json.get("result").and_then(|v| v.as_array()).ok_or("No result array in download-info")?;
     if result_array.is_empty() {
         return Err("Empty download-info result".to_string());
@@ -686,7 +708,7 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
     }
     
     // 2. Fetch the XML from downloadInfoUrl
-    let xml_resp = client.get(&best_url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
+    let xml_resp = client.get(&best_url).send().await.map_err(|_| "network")?.text().await.map_err(|_| "network")?;
     
     // Parse XML manually since it's very simple
     // <download-info><host>...</host><path>...</path><ts>...</ts><s>...</s></download-info>
@@ -695,8 +717,8 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
     let ts = xml_resp.split("<ts>").nth(1).and_then(|s| s.split("</ts>").next()).unwrap_or("");
     let s = xml_resp.split("<s>").nth(1).and_then(|s| s.split("</s>").next()).unwrap_or("");
     
-    if host.is_empty() || path.is_empty() || ts.is_empty() || s.is_empty() {
-        return Err(format!("Failed to parse XML: {}", xml_resp));
+    if host.is_empty() || !path.starts_with('/') || ts.is_empty() || s.is_empty() {
+        return Err("network".into());
     }
     
     // 3. Generate MD5 hash
@@ -707,12 +729,10 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
     // 4. Construct final MP3 URL
     let final_url = format!("https://{}/get-mp3/{}/{}{}", host, hash, ts, path);
     
-    let bytes = client.get(&final_url).send().await.map_err(|e|e.to_string())?
-        .error_for_status().map_err(|e|e.to_string())?.bytes().await.map_err(|e|e.to_string())?;
+    let bytes = client.get(&final_url).send().await.map_err(|_| "network")?
+        .error_for_status().map_err(|_| "network")?.bytes().await.map_err(|_| "network")?;
     if !audio_check::matches(&bytes,duration) {return Err("wrong_audio".into())}
-    std::fs::write(&file_path, &bytes).map_err(|e| e.to_string())?;
-
-    Ok(format!("local:{}", file_path.to_string_lossy()))
+    Ok(bytes.to_vec())
 }
 
 fn valid_saved_mp3(path:&std::path::Path,duration:Option<f64>)->bool {
