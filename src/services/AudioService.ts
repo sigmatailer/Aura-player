@@ -65,7 +65,9 @@ export class AudioService {
     window.dispatchEvent(new CustomEvent("aura-audio-error", {detail: blocked
       ? "Нажмите ▶ для запуска звука"
       : reason === "auth_required" ? "Войдите в Яндекс Музыку заново в настройках Aura"
-      : reason === "access_denied" ? "Яндекс Музыка отклонила запрос трека"
+      : reason === "both_denied" ? "Яндекс отклонил оба запроса (403). Резервная запись недоступна"
+      : reason === "file_info_denied" ? "Яндекс вернул 403 для file-info. Другую запись найти не удалось"
+      : reason === "download_denied" ? "Яндекс вернул 403 для download-info. Другую запись найти не удалось"
       : reason === "rate_limit" ? "Слишком много запросов к Яндекс Музыке. Попробуйте позже"
       : this.invalidSource ? "Вместо песни пришёл другой файл. Совпадающую версию найти не удалось"
       : "Не удалось загрузить трек. Нажмите ▶ для повтора"}));
@@ -1009,6 +1011,7 @@ export class AudioService {
       try {
         const yaToken = localStorage.getItem('yandex_access_token');
         let audioUrl: string | null = null;
+        let denial: string | undefined;
 
         if (yaToken) {
           try {
@@ -1017,7 +1020,8 @@ export class AudioService {
             });
           } catch (yaErr: unknown) {
             const reason = yaErr instanceof Error ? yaErr.message : String(yaErr);
-            if (["auth_required","access_denied","rate_limit"].includes(reason)) throw yaErr;
+            if (["auth_required","rate_limit"].includes(reason)) throw yaErr;
+            if (["both_denied","file_info_denied","download_denied"].includes(reason)) denial = reason;
             if (loadId === this.currentLoadId && String(yaErr).includes('wrong_audio')) this.invalidSource=true;
           }
         }
@@ -1028,7 +1032,11 @@ export class AudioService {
           const query = `${track.artist} - ${track.title}`;
           const cleanTrackId = (track.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
           this.fallbackFor=loadId;
-          audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId, artist:track.artist, title:track.title, duration:track.duration });
+          try {
+            audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId, artist:track.artist, title:track.title, duration:track.duration });
+          } catch (error) {
+            throw denial ?? error;
+          }
         }
 
         // Race condition check: If a newer track load started while waiting, abort!

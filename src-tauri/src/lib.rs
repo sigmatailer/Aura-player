@@ -647,19 +647,10 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
 
     let primary = timeout(Duration::from_secs(12),
         yandex_audio::fetch(&client, id, &token, duration)).await.unwrap_or(Err("network"));
-    let bytes = match primary {
-        Ok(bytes) => bytes,
-        Err(reason @ ("auth_required" | "access_denied" | "rate_limit")) => return Err(reason.into()),
-        Err(reason) => {
-            let legacy = timeout(Duration::from_secs(9),
-                legacy_yandex_mp3(&client, id, &token, duration)).await.unwrap_or(Err("network".into()));
-            match legacy {
-                Err(e) if reason == "wrong_audio" && matches!(e.as_str(), "network" | "preview_only") =>
-                    return Err(reason.into()),
-                other => other?,
-            }
-        }
-    };
+    let bytes = yandex_audio::resolve(primary, async {
+        timeout(Duration::from_secs(9), legacy_yandex_mp3(&client, id, &token, duration))
+            .await.unwrap_or(Err("network".into()))
+    }).await?;
     tokio::fs::write(&file_path, bytes).await.map_err(|_| "cache_write")?;
     Ok(format!("local:{}", file_path.to_string_lossy()))
 }

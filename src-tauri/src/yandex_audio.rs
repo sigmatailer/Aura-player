@@ -133,6 +133,30 @@ pub async fn fetch(
     Err("network")
 }
 
+// The file-info endpoint can reject a request even when download-info
+// offers an authorized full MP3. Never retry a bad session or a rate limit.
+pub async fn resolve<F>(
+    primary: Result<Vec<u8>, &'static str>,
+    legacy: F,
+) -> Result<Vec<u8>, String>
+where
+    F: std::future::Future<Output = Result<Vec<u8>, String>>,
+{
+    let reason = match primary {
+        Ok(bytes) => return Ok(bytes),
+        Err(reason @ ("auth_required" | "rate_limit")) => return Err(reason.into()),
+        Err(reason) => reason,
+    };
+    match legacy.await {
+        Err(e) if matches!(e.as_str(), "auth_required" | "rate_limit") => Err(e),
+        Err(e) if e == "access_denied" && reason == "access_denied" => Err("both_denied".into()),
+        Err(e) if e == "access_denied" => Err("download_denied".into()),
+        Err(e) if e == "wrong_audio" || reason == "wrong_audio" => Err("wrong_audio".into()),
+        Err(_) if reason == "access_denied" => Err("file_info_denied".into()),
+        result => result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +174,38 @@ mod tests {
         )
         .is_err());
     }
+    #[tokio::test]
+    async fn authorized_fallback() {
+        let denied = status(403).unwrap_err();
+        assert_eq!(
+            resolve(Err(denied), async { Ok(vec![1]) }).await,
+            Ok(vec![1])
+        );
+        for (error, expected) in [
+            ("access_denied", "both_denied"),
+            ("wrong_audio", "wrong_audio"),
+            ("auth_required", "auth_required"),
+            ("rate_limit", "rate_limit"),
+            ("network", "file_info_denied"),
+        ] {
+            assert_eq!(
+                resolve(Err(denied), async { Err(error.into()) }).await,
+                Err(expected.into())
+            );
+        }
+        for code in [401, 429] {
+            let error = status(code).unwrap_err();
+            assert_eq!(
+                resolve(Err(error), async { panic!("unexpected retry") }).await,
+                Err(error.into())
+            );
+        }
+        assert_eq!(
+            resolve(Ok(vec![2]), async { panic!("unexpected retry") }).await,
+            Ok(vec![2])
+        );
+    }
+
     #[test]
     fn errors() {
         assert_eq!(status(401), Err("auth_required"));
