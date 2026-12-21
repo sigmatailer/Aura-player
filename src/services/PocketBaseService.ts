@@ -1,3 +1,4 @@
+import { mergeAccount } from "../utils/mergeAccount";
 import {FavoriteSync} from './FavoriteSync';
 import PocketBase from 'pocketbase';
 import { useAuthStore, CloudUser } from '../store/useAuthStore';
@@ -2156,25 +2157,22 @@ class PocketBaseService {
       });
 
       const friendUserIds: string[] = [];
-      const reqMap = new Map<string, string>();
       for (const req of list) {
         const otherId = req.sender === userId ? req.receiver : req.sender;
         if (otherId && !friendUserIds.includes(otherId)) {
           friendUserIds.push(otherId);
-          reqMap.set(otherId, req.id);
         }
       }
 
       const friends: CloudUser[] = [];
       await Promise.all(friendUserIds.map(async (fid) => {
         try {
-          const profile = await this.getUserProfile(fid);
-          if (profile) {
-            friends.push(profile);
-          }
+          const record = await this.pb.collection('users').getOne(fid, { requestKey: null });
+          const user = this.formatUserRecord(record);
+          const data = await this.getCloudCustomization(fid);
+          friends.push(mergeAccount(user, data || {}));
         } catch {
-          const reqId = reqMap.get(fid);
-          if (reqId) this.pb.collection('friend_requests').delete(reqId).catch(() => {});
+          // A failed profile read must never remove a friendship.
         }
       }));
 
