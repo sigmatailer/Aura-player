@@ -1,3 +1,5 @@
+mod matched_audio;
+mod audio_check;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use std::sync::Mutex;
@@ -625,15 +627,21 @@ async fn yandex_api_post(url: String, token: String, body: String) -> Result<Str
 }
 
 #[tauri::command]
-async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: String) -> Result<String, String> {
+async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: String, duration: Option<f64>) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .user_agent("YandexMusicAndroid/24023231")
         .build()
         .map_err(|e| e.to_string())?;
 
+    let cache_dir = get_tracks_cache_dir(&app)?;
+    let file_path = cache_dir.join(format!("yandex_{}.mp3", sanitize_filename(&track_id)));
+    if valid_saved_mp3(&file_path,duration) {
+        return Ok(format!("local:{}", file_path.to_string_lossy()));
+    }
     // 1. Get download info
     let info_url = format!("https://api.music.yandex.net/tracks/{}/download-info", track_id);
     let resp = client.get(&info_url)
+        .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023231")
         .header("Authorization", format_yandex_auth_header(&token))
         .send().await.map_err(|e| e.to_string())?;
         
@@ -699,29 +707,16 @@ async fn get_yandex_stream(app: tauri::AppHandle, track_id: String, token: Strin
     // 4. Construct final MP3 URL
     let final_url = format!("https://{}/get-mp3/{}/{}{}", host, hash, ts, path);
     
-    // 5. Download the MP3 file to cache directory to bypass CORS completely on all platforms
-    let cache_dir = get_tracks_cache_dir(&app)?;
-    let clean_id = sanitize_filename(&track_id);
-    let file_path = cache_dir.join(format!("yandex_{}.mp3", clean_id));
-
-    if file_path.exists() {
-        if let Ok(meta) = std::fs::metadata(&file_path) {
-            if meta.len() >= 1_500_000 {
-                return Ok(format!("local:{}", file_path.to_string_lossy()));
-            } else {
-                let _ = std::fs::remove_file(&file_path);
-            }
-        }
-    }
-
-    let mp3_resp = client.get(&final_url).send().await.map_err(|e| e.to_string())?;
-    let bytes = mp3_resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() < 1_500_000 {
-        return Err("preview_only".to_string());
-    }
+    let bytes = client.get(&final_url).send().await.map_err(|e|e.to_string())?
+        .error_for_status().map_err(|e|e.to_string())?.bytes().await.map_err(|e|e.to_string())?;
+    if !audio_check::matches(&bytes,duration) {return Err("wrong_audio".into())}
     std::fs::write(&file_path, &bytes).map_err(|e| e.to_string())?;
 
     Ok(format!("local:{}", file_path.to_string_lossy()))
+}
+
+fn valid_saved_mp3(path:&std::path::Path,duration:Option<f64>)->bool {
+    std::fs::read(path).is_ok_and(|bytes|audio_check::matches(&bytes,duration))
 }
 
 fn clean_music_query(raw: &str) -> Vec<String> {
@@ -757,19 +752,24 @@ fn clean_music_query(raw: &str) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn get_full_audio_stream(app: tauri::AppHandle, query: String, track_id: String) -> Result<String, String> {
+async fn get_full_audio_stream(app: tauri::AppHandle, query: String, track_id: String, artist: String, title: String, duration: Option<f64>) -> Result<String, String> {
     let cache_dir = get_tracks_cache_dir(&app)?;
     let clean_id = sanitize_filename(&track_id);
     let file_path = cache_dir.join(format!("stream_{}.mp3", clean_id));
 
-    if file_path.exists() {
-        if let Ok(meta) = std::fs::metadata(&file_path) {
-            if meta.len() >= 300_000 {
-                return Ok(format!("local:{}", file_path.to_string_lossy()));
-            } else {
-                let _ = std::fs::remove_file(&file_path);
-            }
-        }
+    if valid_saved_mp3(&file_path,duration) {
+        return Ok(format!("local:{}",file_path.to_string_lossy()));
+    }
+    let expected=duration.unwrap_or(0.);
+    let matched_path=cache_dir.join(format!("matched_{}_{}.m4a",clean_id,expected.round() as u64));
+    if std::fs::metadata(&matched_path).is_ok_and(|m|m.len()>1024) {
+        return Ok(format!("local:{}",matched_path.to_string_lossy()));
+    }
+    if let Ok(Some(data))=tokio::time::timeout(std::time::Duration::from_secs(18),
+        matched_audio::find(&artist,&title,expected)).await {
+        let path=if data.get(4..8)==Some(b"ftyp") {matched_path} else {file_path};
+        std::fs::write(&path,data).map_err(|e|e.to_string())?;
+        return Ok(format!("local:{}",path.to_string_lossy()));
     }
 
     let client = reqwest::Client::builder()
@@ -780,18 +780,19 @@ async fn get_full_audio_stream(app: tauri::AppHandle, query: String, track_id: S
 
     let query_variants = clean_music_query(&query);
 
-    // Attempt 1: mp3party.net (fast direct full mp3)
+    // Only use a complete MP3 matching the requested duration.
     for q in &query_variants {
         let search_url = format!("https://mp3party.net/search?q={}", urlencoding::encode(q));
         if let Ok(resp) = client.get(&search_url).send().await {
+            if !resp.status().is_success(){break}
             if let Ok(html) = resp.text().await {
-                for part in html.split("\"") {
+                for part in html.split("\"").filter(|p| p.starts_with("https://dl") && p.ends_with(".mp3")).take(1) {
                     if part.starts_with("https://dl") && part.ends_with(".mp3") {
                         if let Ok(dl_resp) = client.get(part).send().await {
                             if dl_resp.status().is_success() || dl_resp.status().as_u16() == 206 {
                                 if let Ok(bytes) = dl_resp.bytes().await {
-                                    if bytes.len() >= 300_000 {
-                                        let _ = std::fs::write(&file_path, &bytes);
+                                    if audio_check::matches(&bytes,duration) {
+                                        std::fs::write(&file_path, &bytes).map_err(|e|e.to_string())?;
                                         return Ok(format!("local:{}", file_path.to_string_lossy()));
                                     }
                                 }
@@ -801,78 +802,6 @@ async fn get_full_audio_stream(app: tauri::AppHandle, query: String, track_id: S
                 }
             }
         }
-    }
-
-    // Attempt 2: Invidious / Piped mirrors (proxied audio streams)
-    for q in &query_variants {
-        if let Ok((instance, json_str)) = search_invidious(q.clone()).await {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json_str) {
-                let data = parsed.get("data").and_then(|v| v.as_str()).unwrap_or("");
-                if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(data) {
-                    if let Some(first) = items.first() {
-                        if let Some(video_id) = first.get("videoId").and_then(|v| v.as_str()) {
-                            if let Ok(info_str) = get_invidious_stream(instance.clone(), video_id.to_string()).await {
-                                if let Ok(info_json) = serde_json::from_str::<serde_json::Value>(&info_str) {
-                                    if let Some(formats) = info_json.get("adaptiveFormats").and_then(|f| f.as_array()) {
-                                        for f in formats {
-                                            let mime = f.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                                            if mime.contains("audio/mp4") || mime.contains("audio/webm") || mime.contains("audio/") {
-                                                if let Some(audio_url) = f.get("url").and_then(|u| u.as_str()) {
-                                                    if let Ok(dl_resp) = client.get(audio_url).send().await {
-                                                        if dl_resp.status().is_success() || dl_resp.status().as_u16() == 206 {
-                                                            if let Ok(bytes) = dl_resp.bytes().await {
-                                                                if bytes.len() >= 300_000 {
-                                                                    let _ = std::fs::write(&file_path, &bytes);
-                                                                    return Ok(format!("local:{}", file_path.to_string_lossy()));
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    return Ok(audio_url.to_string());
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Attempt 3: SoundCloud
-    for q in &query_variants {
-        if let Ok(sc_json) = search_soundcloud(q.clone()).await {
-            if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(&sc_json) {
-                if let Some(first) = items.first() {
-                    if let (Some(sc_id), Some(sc_client)) = (
-                        first.get("videoId").and_then(|v| v.as_str()),
-                        first.get("clientId").and_then(|v| v.as_str())
-                    ) {
-                        if let Ok(stream_url) = get_soundcloud_stream(sc_id.to_string(), sc_client.to_string()).await {
-                            if let Ok(dl_resp) = client.get(&stream_url).send().await {
-                                if dl_resp.status().is_success() || dl_resp.status().as_u16() == 206 {
-                                    if let Ok(bytes) = dl_resp.bytes().await {
-                                        if bytes.len() >= 300_000 {
-                                            let _ = std::fs::write(&file_path, &bytes);
-                                            return Ok(format!("local:{}", file_path.to_string_lossy()));
-                                        }
-                                    }
-                                }
-                            }
-                            return Ok(stream_url);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Attempt 4: YouTube fallback
-    if let Ok(yt_stream_url) = get_youtube_stream(query).await {
-        return Ok(yt_stream_url);
     }
 
     Err("Не удалось загрузить полный трек ни из одного источника".to_string())
@@ -1032,6 +961,7 @@ async fn cache_track(
     source_path_or_url: String,
     is_yandex: bool,
     yandex_token: Option<String>,
+    duration: Option<f64>,
 ) -> Result<String, String> {
     let cache_dir = get_tracks_cache_dir(&app)?;
     let clean_id = sanitize_filename(&track_id);
@@ -1039,7 +969,7 @@ async fn cache_track(
     // 1. If it's a Yandex track
     if is_yandex || source_path_or_url.starts_with("yandex:") {
         let actual_track_id = if source_path_or_url.starts_with("yandex:") {
-            source_path_or_url.trim_start_matches("yandex:").to_string()
+            source_path_or_url.trim_start_matches("yandex:").split(':').next().unwrap_or_default().to_string()
         } else if track_id.starts_with("ya_") {
             track_id.trim_start_matches("ya_").to_string()
         } else {
@@ -1048,72 +978,10 @@ async fn cache_track(
 
         let token = yandex_token.ok_or_else(|| "Yandex token is required for caching".to_string())?;
         
-        let client = reqwest::Client::builder()
-            .user_agent("YandexMusicAndroid/24023231")
-            .build()
-            .map_err(|e| e.to_string())?;
-
-        let info_url = format!("https://api.music.yandex.net/tracks/{}/download-info", actual_track_id);
-        let resp = client.get(&info_url)
-            .header("Authorization", format_yandex_auth_header(&token))
-            .send().await.map_err(|e| e.to_string())?;
-            
-        let info_text = resp.text().await.map_err(|e| e.to_string())?;
-        let info_json: serde_json::Value = serde_json::from_str(&info_text).map_err(|e| e.to_string())?;
-        
-        let result_array = info_json.get("result").and_then(|v| v.as_array()).ok_or("No result array in download-info")?;
-        let mut best_url = String::new();
-        let mut highest_bitrate: i64 = 0;
-        for item in result_array {
-            let codec = item.get("codec").and_then(|v| v.as_str()).unwrap_or("");
-            let preview = item.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
-            if preview {
-                continue;
-            }
-            if codec == "mp3" {
-                let bitrate = item.get("bitrateInKbps").and_then(|v| v.as_i64()).unwrap_or(0);
-                if let Some(url) = item.get("downloadInfoUrl").and_then(|v| v.as_str()) {
-                    if bitrate >= highest_bitrate {
-                        highest_bitrate = bitrate;
-                        best_url = url.to_string();
-                    }
-                }
-            }
-        }
-        if best_url.is_empty() {
-            for item in result_array {
-                if item.get("codec").and_then(|v| v.as_str()) == Some("mp3") {
-                    if let Some(url) = item.get("downloadInfoUrl").and_then(|v| v.as_str()) {
-                        best_url = url.to_string();
-                        break;
-                    }
-                }
-            }
-        }
-        if best_url.is_empty() {
-            return Err("No MP3 download info URL found".to_string());
-        }
-
-        let xml_resp = client.get(&best_url).send().await.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())?;
-        let host = xml_resp.split("<host>").nth(1).and_then(|s| s.split("</host>").next()).unwrap_or("");
-        let path = xml_resp.split("<path>").nth(1).and_then(|s| s.split("</path>").next()).unwrap_or("");
-        let ts = xml_resp.split("<ts>").nth(1).and_then(|s| s.split("</ts>").next()).unwrap_or("");
-        let s = xml_resp.split("<s>").nth(1).and_then(|s| s.split("</s>").next()).unwrap_or("");
-        
-        if host.is_empty() || path.is_empty() || ts.is_empty() || s.is_empty() {
-            return Err(format!("Failed to parse XML: {}", xml_resp));
-        }
-
-        let salt = "XGRlBW9FXlekgbPrRHuCG";
-        let sign_string = format!("{}{}{}", salt, &path[1..], s);
-        let hash = format!("{:x}", md5::compute(sign_string.as_bytes()));
-        let final_url = format!("https://{}/get-mp3/{}/{}{}", host, hash, ts, path);
-
-        let mp3_resp = client.get(&final_url).send().await.map_err(|e| e.to_string())?;
-        let bytes = mp3_resp.bytes().await.map_err(|e| e.to_string())?;
-        let dest_path = cache_dir.join(format!("{}.mp3", clean_id));
-        std::fs::write(&dest_path, &bytes).map_err(|e| e.to_string())?;
-
+        let source = get_yandex_stream(app,actual_track_id,token,duration).await?;
+        let path = source.strip_prefix("local:").ok_or("Missing audio file")?;
+        let dest_path=cache_dir.join(format!("{}.mp3",clean_id));
+        std::fs::copy(path,&dest_path).map_err(|e|e.to_string())?;
         return Ok(dest_path.to_string_lossy().to_string());
     }
 
@@ -1143,7 +1011,7 @@ async fn cache_track(
 }
 
 #[tauri::command]
-fn get_cached_track_path(app: tauri::AppHandle, track_id: String) -> Result<Option<String>, String> {
+fn get_cached_track_path(app: tauri::AppHandle, track_id: String, duration: Option<f64>) -> Result<Option<String>, String> {
     let cache_dir = get_tracks_cache_dir(&app)?;
     let clean_id = sanitize_filename(&track_id);
     
@@ -1151,6 +1019,7 @@ fn get_cached_track_path(app: tauri::AppHandle, track_id: String) -> Result<Opti
     for ext in extensions {
         let p = cache_dir.join(format!("{}.{}", clean_id, ext));
         if p.exists() {
+            if ext=="mp3" && duration.is_some() && !valid_saved_mp3(&p,duration) { continue; }
             return Ok(Some(p.to_string_lossy().to_string()));
         }
     }

@@ -19,13 +19,13 @@ export const isIOS = typeof navigator !== 'undefined' && (
 export const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 export const isMobile = isIOS || isAndroid || (typeof navigator !== 'undefined' && /Mobi|Tablet|iPad|iPhone|Android/i.test(navigator.userAgent));
 
-async function resolveStream(command:string, args:Record<string,string>) {
+async function resolveStream(command:string, args:Record<string,string|number>) {
   let timer=0;
   try {
     return await Promise.race([
       invoke<string>(command,args),
       new Promise<never>((_,reject)=>{
-        timer=window.setTimeout(()=>reject(Error("Stream timeout")),command==="get_yandex_stream"?22000:45000);
+        timer=window.setTimeout(()=>reject(Error("Stream timeout")),command==="get_yandex_stream"?16000:35000);
       })
     ]);
   } finally {clearTimeout(timer)}
@@ -51,6 +51,7 @@ export class AudioService {
   private isFallingBack: boolean = false;
   private fallbackFor = -1;
   private failedLoad = false;
+  private invalidSource = false;
 
   private playbackFailed(load: number, error: unknown) {
     if (load !== this.currentLoadId) return;
@@ -60,6 +61,7 @@ export class AudioService {
     usePlayerStore.getState().setIsPlaying(false);
     window.dispatchEvent(new CustomEvent("aura-audio-error", {detail: blocked
       ? "Нажмите ▶ для запуска звука"
+      : this.invalidSource ? "Вместо песни пришёл другой файл. Совпадающую версию найти не удалось"
       : "Не удалось загрузить трек. Нажмите ▶ для повтора"}));
   }
 
@@ -241,9 +243,12 @@ export class AudioService {
       const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
 
       // Intercept 29-30s preview tracks (when song is supposed to be full track)
-      if (!this.isLoadingTrack && !this.isFallingBack && dur > 0 && dur <= 35 && currentTrack && (currentTrack.duration > 45 || !currentTrack.duration)) {
+      if (!this.isLoadingTrack && !this.isFallingBack && currentTrack && Number.isFinite(dur) && dur>0 &&
+          currentTrack.filePath?.startsWith("yandex:") && (currentTrack.duration>0 ? Math.abs(dur-currentTrack.duration)>Math.max(4,currentTrack.duration*.025) : dur<=35)) {
+        const generation=this.currentLoadId;
+        this.audio.pause();
         console.warn(`[AudioService] Detected 29-30s preview (${dur.toFixed(1)}s vs expected ${currentTrack.duration}s). Automatically replacing with full track...`);
-        this.handlePreviewFallback(currentTrack);
+        void this.handlePreviewFallback(currentTrack).then(ok=>{if(!ok)this.playbackFailed(generation,Error("wrong_audio"))});
       }
     });
 
@@ -870,7 +875,7 @@ export class AudioService {
       console.warn(`[AudioService] Handling full audio fallback for: ${currentTrack.artist} - ${currentTrack.title}`);
       const query = `${currentTrack.artist} - ${currentTrack.title}`;
       const cleanTrackId = (currentTrack.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const fallbackUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId });
+      const fallbackUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId, artist:currentTrack.artist, title:currentTrack.title, duration:currentTrack.duration });
       
       const state = usePlayerStore.getState();
       const activeTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
@@ -881,7 +886,7 @@ export class AudioService {
       }
 
       const wasPlaying = state.isPlaying;
-      const curTime = (this.audio.currentTime > 0 && this.audio.currentTime < 32) ? this.audio.currentTime : 0;
+
 
       this.audio.removeAttribute('crossorigin');
       this.audio.crossOrigin = null;
@@ -889,16 +894,6 @@ export class AudioService {
       if (!(await this.assignSource(fallbackUrl, this.currentLoadId))) {
         this.isFallingBack = false;
         return false;
-      }
-
-      if (curTime > 0) {
-        const restoreTime = () => {
-          try {
-            this.audio.currentTime = curTime;
-          } catch {}
-          this.audio.removeEventListener('loadedmetadata', restoreTime);
-        };
-        this.audio.addEventListener('loadedmetadata', restoreTime);
       }
 
       if (wasPlaying && usePlayerStore.getState().isPlaying) this.startSource(generation);
@@ -918,7 +913,7 @@ export class AudioService {
     const direct=/^(blob:|data:|asset:|https?:\/\/asset.localhost\/)/i.test(file);
     let src=remote || direct ? file : convertFileSrc(file);
     let owned:string|undefined;
-    if (isMobile && !direct) {
+    if ((isMobile || path.startsWith("local:")) && !direct) {
       try {
         const bytes=remote ? new Uint8Array(await invoke<number[]>('download_audio_temp',{url:file})) : await readFile(file);
         if(loadId!==this.currentLoadId) return false;
@@ -941,6 +936,7 @@ export class AudioService {
     // Increment load generation ID for concurrency/race condition protection
     const loadId = ++this.currentLoadId;
     this.failedLoad=false;
+    this.invalidSource=false;
     this.isFallingBack=false;
     this.isLoadingTrack = true;
 
@@ -964,7 +960,7 @@ export class AudioService {
     let trackId = '';
     
     if (isYandex) {
-      trackId = track.filePath.substring(7);
+      trackId = track.filePath.substring(7).split(':')[0];
     } else if (track.album === 'Yandex Music' && track.filePath.startsWith('blob:')) {
       isYandex = true;
       trackId = track.id.startsWith('ya_') ? track.id.substring(3) : track.id;
@@ -972,9 +968,9 @@ export class AudioService {
 
     // Check if track is already cached locally (for offline playback or deleted local file)
     let cachedLocalPath = track.cachedFilePath;
-    if (isMobile && isYandex) {
+    if (isYandex) {
       // iOS container paths change after an update. Resolve the file in the current sandbox.
-      cachedLocalPath = await invoke<string>("get_cached_track_path", {trackId:track.id}).catch(()=>undefined);
+      cachedLocalPath = await invoke<string>("get_cached_track_path", {trackId:track.id,duration:track.duration}).catch(()=>undefined);
     } else if (!cachedLocalPath) {
       const cacheInfo = useCacheStore.getState().cachedTracks[track.id];
       if (cacheInfo?.cachedPath) {
@@ -993,7 +989,7 @@ export class AudioService {
     if (cachedLocalPath) {
       this.audio.removeAttribute('crossorigin');
       this.audio.crossOrigin = null;
-      if (!await this.assignSource(cachedLocalPath,loadId)) return;
+      if (!await this.assignSource(isYandex ? "local:"+cachedLocalPath : cachedLocalPath,loadId)) return;
     } else if (isYandex) {
       try {
         const yaToken = localStorage.getItem('yandex_access_token');
@@ -1002,10 +998,10 @@ export class AudioService {
         if (yaToken) {
           try {
             audioUrl = await resolveStream('get_yandex_stream', {
-              trackId, token: yaToken 
+              trackId, token: yaToken, duration:track.duration
             });
           } catch (yaErr: any) {
-            console.warn('[AudioService] Yandex stream unavailable/preview-only, fetching full stream fallback:', yaErr);
+            if (loadId === this.currentLoadId && String(yaErr).includes('wrong_audio')) this.invalidSource=true;
           }
         }
 
@@ -1014,7 +1010,8 @@ export class AudioService {
         if (!audioUrl) {
           const query = `${track.artist} - ${track.title}`;
           const cleanTrackId = (track.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-          audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId });
+          this.fallbackFor=loadId;
+          audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId, artist:track.artist, title:track.title, duration:track.duration });
         }
 
         // Race condition check: If a newer track load started while waiting, abort!
@@ -1031,14 +1028,6 @@ export class AudioService {
         this.audio.removeAttribute('crossorigin');
         this.audio.crossOrigin = null;
         if (!await this.assignSource(audioUrl,loadId)) return;
-        const timestamp = new Date().toISOString();
-        if (yaToken) {
-          invoke('yandex_api_post', {
-            url: 'https://api.music.yandex.net/play-audio',
-            token: yaToken,
-            body: `track-id=${trackId}&from=desktop_win-home-playlist_of_the_day-playlist-default&play-id=${Date.now()}&uid=0&timestamp=${encodeURIComponent(timestamp)}&total-played-seconds=120`
-          }).catch(() => {});
-        }
       } catch (err) {
         if (loadId === this.currentLoadId) {
           this.playbackFailed(loadId,err);

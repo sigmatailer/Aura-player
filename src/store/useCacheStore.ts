@@ -47,7 +47,10 @@ export const useCacheStore = create<CacheState>()(
       cacheTrack: async (track: Track, yandexToken?: string | null) => {
         const { cachingTrackIds, cachedTracks } = get();
         if (cachingTrackIds.includes(track.id)) return null;
-        if (cachedTracks[track.id]) return cachedTracks[track.id].cachedPath;
+        if (cachedTracks[track.id]) {
+          const path=await invoke<string|null>('get_cached_track_path',{trackId:track.id,duration:track.filePath?.startsWith("yandex:") ? track.duration : null}).catch(()=>null);
+          if(path)return path;
+        }
 
         set({ cachingTrackIds: [...cachingTrackIds, track.id] });
 
@@ -62,6 +65,7 @@ export const useCacheStore = create<CacheState>()(
             sourcePathOrUrl: track.filePath,
             isYandex,
             yandexToken: token,
+            duration:track.duration,
           });
 
           set((state) => ({
@@ -145,7 +149,7 @@ export const useCacheStore = create<CacheState>()(
         const updated: Record<string, CachedTrackInfo> = {};
         for (const [id, info] of Object.entries(cachedTracks)) {
           try {
-            const diskPath = await invoke<string | null>('get_cached_track_path', { trackId: id });
+            const diskPath = await invoke<string | null>('get_cached_track_path', { trackId: id, duration: info.track?.filePath?.startsWith("yandex:") ? info.track.duration : null });
             if (diskPath) {
               updated[id] = { ...info, cachedPath: diskPath };
             }
