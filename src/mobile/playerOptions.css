@@ -1,0 +1,209 @@
+.query-title,
+.query-row,
+.query-row button,
+.player-prefs button,
+.fade-control {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 12px;
+}
+.query-title {
+  margin: 14px 0 6px;
+  color: #999;
+  font-size: 0.81rem;
+}
+.query-title small,
+.query-title button {
+  color: inherit;
+  font: inherit;
+}
+.query-title button {
+  height: 36px;
+}
+.query-row {
+  height: 47px;
+  color: #ccc;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+.query-row button {
+  justify-content: flex-start;
+  height: 100%;
+  min-width: 0;
+}
+.query-row button:last-child {
+  width: 40px;
+  justify-content: center;
+  margin-right: -9px;
+}
+.query-row svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  stroke-width: 1.55;
+  color: #aaa;
+}
+.query-row span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.player-prefs,
+.fade-control {
+  margin-top: 20px;
+  border-radius: 20px;
+  background: #ffffff0e;
+  padding: 8px 14px;
+  font-size: 0.86rem;
+}
+.player-prefs button {
+  min-height: 62px;
+  justify-content: space-between;
+  font-weight: 650;
+}
+.player-prefs small {
+  display: block;
+  color: #aaa;
+  font-size: 0.8rem;
+  margin-top: 3px;
+}
+.player-prefs i,
+.player-choices i {
+  display: grid;
+  place-items: center;
+  background: #ffffff10;
+  border-radius: 10px;
+  height: 38px;
+  width: 58px;
+  flex: none;
+  padding: 0 7px;
+}
+.player-prefs .seek-art {
+  height: 20px;
+  width: 44px;
+}
+.player-prefs .shape-demo svg {
+  width: 12px;
+  height: 12px;
+}
+.player-prefs .seek-art path {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 2;
+}
+.player-prefs + .fade-control {
+  flex-wrap: wrap;
+  padding: 16px;
+  font-weight: 650;
+}
+.fade-control span {
+  margin-left: auto;
+  color: #aaa;
+}
+.player-prefs + .fade-control input {
+  flex: 0 0 100%;
+  accent-color: white;
+  width: 100%;
+  height: 28px;
+  touch-action: none;
+}
+.player-choices {
+  display: grid;
+  gap: 11px;
+}
+.player-choices button {
+  display: block;
+  text-align: center;
+  width: 100%;
+  color: #fff;
+  font-size: 0.77rem;
+  opacity: 0.5;
+}
+.player-choices button[aria-pressed="true"] {
+  opacity: 1;
+}
+.player-choices i {
+  height: clamp(46px, 6.3dvh, 60px);
+  padding: 0 12px;
+  width: 100%;
+  border-radius: 18px;
+  margin-bottom: 6px;
+  background: #ffffff13;
+}
+.shape-demo {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: white;
+  color: black;
+}
+.player-choices .shape-demo {
+  width: 36px;
+  height: 36px;
+}
+.player-choices .shape-demo svg {
+  width: 17px;
+  height: 17px;
+}
+:is(.transport, .player-prefs, .player-choices) [data-shape] .shape-demo,
+.transport[data-shape] .big {
+  transition: border-radius 0.2s ease;
+}
+[data-shape="Скруглённый квадрат"] :is(.shape-demo, .circle.big) {
+  border-radius: 30%;
+}
+[data-shape="Квадрат"] :is(.shape-demo, .circle.big) {
+  border-radius: 12%;
+}
+[data-shape="Капсула"] :is(.shape-demo, .circle.big) {
+  border-radius: 999px;
+  aspect-ratio: 1.32;
+  width: auto;
+  padding-inline: 10px;
+}
+.seek.custom-seek {
+  background: none;
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: 100%;
+}
+.custom-seek input,
+.seek-skin {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.custom-seek input {
+  opacity: 0;
+  touch-action: none;
+  z-index: 1;
+}
+.custom-seek:focus-within:has(:focus-visible) {
+  outline: 1px solid currentColor;
+}
+.seek-skin {
+  object-fit: cover;
+  pointer-events: none;
+}
+.custom-seek .seek-art,
+.player-choices .seek-art {
+  display: block;
+  overflow: visible;
+  width: 100%;
+  height: 32px;
+  pointer-events: none;
+}
+.wave-flow {
+  animation: live-wave 1.1s linear infinite;
+}
+@keyframes live-wave {
+  to {
+    transform: translateX(-32px);
+  }
+}

@@ -481,7 +481,7 @@ export function Playlist({ g }: { g: Group }) {
       : pl.coverUrl
     : g.coverUrl || (!liked && art(base[0]));
   const sheet = ui((s) => s.sheet);
-  const dismiss = useDismiss(back);
+  const dismiss = useDismiss(back, undefined, sheet);
   return (
     <>
       {pl || hero ? (

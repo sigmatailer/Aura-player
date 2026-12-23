@@ -28,6 +28,7 @@ export type Route =
   | "Профиль"
   | "Кэш"
   | "Статистика"
+  | "Плеер"
   | "Вид"
   | "Кастомизация"
   | "Админка"
@@ -42,6 +43,7 @@ export type Sheet =
   | "Очередь"
   | "Текст"
   | "Стиль"
+  | "Ползунок" | "Кнопка воспроизведения"
   | "Звук"
   | "Создать"
   | "Сортировка"
@@ -158,6 +160,7 @@ export const prefs = create(
       scale: 23,
       style: "Обычный",
       animation: "Обычная",
+      seekStyle: "Плавный", playShape: "Круг",
       recent: [] as string[],
       follow: [] as Group[],
       grid: true,

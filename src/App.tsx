@@ -1,3 +1,4 @@
+import { PlayerSettings } from "./mobile/PlayerSettings";
 import { Friends, FindPeople, Person } from "./mobile/social";
 import { memo, useState } from "react";
 import { Welcome } from "./mobile/welcome";
@@ -46,6 +47,7 @@ const pages = {
   Админка: Admin,
   Кэш: Storage,
   Статистика: Stats,
+  Плеер: PlayerSettings,
   Вид: Look,
   Кастомизация: Customize,
   Импорт: ImportList,

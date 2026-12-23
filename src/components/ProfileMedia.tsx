@@ -7,15 +7,18 @@ export function ProfileMedia({
   alt = "",
   className,
   title,
+  onError,
 }: {
   src: string;
   alt?: string;
   className?: string;
   title?: string;
+  onError?: () => void;
 }) {
   src = profileUrl(src);
   return /^(data:video)|\.(mp4|webm|mov)(\?|$)/i.test(src) ? (
     <video
+      onError={onError}
       src={src}
       title={title}
       className={className}
@@ -26,6 +29,6 @@ export function ProfileMedia({
       loop
     />
   ) : (
-    <img src={src} alt={alt} title={title} className={className} />
+    <img referrerPolicy="no-referrer" decoding="async" onError={onError} src={src} alt={alt} title={title} className={className} />
   );
 }

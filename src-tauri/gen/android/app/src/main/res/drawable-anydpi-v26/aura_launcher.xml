@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/aura_halo"/>
+    <foreground android:drawable="@drawable/aura_mark"/>
+    <monochrome android:drawable="@drawable/aura_mark"/>
+</adaptive-icon>

@@ -8,6 +8,121 @@ const getTrackKey = (track: Track | undefined | null): string => {
   return (track.id || track.filePath || '').toLowerCase();
 };
 
+function chooseNext(state:PlayerState, isNaturalEnd:boolean):Partial<PlayerState> {
+  if (state.queue.length === 0) return state;
+
+  if (isNaturalEnd && state.repeatMode === 'one') {
+    return { progress: 0, isPlaying: true };
+  }
+
+  // LINEAR PLAYBACK (isShuffle === false)
+  if (!state.isShuffle) {
+    let nextIdx = state.currentTrackIndex + 1;
+    if (nextIdx >= state.queue.length) {
+      if (isNaturalEnd && state.repeatMode !== 'all') {
+        return { isPlaying: false, progress: 0 };
+      }
+      nextIdx = 0;
+    }
+    return { currentTrackIndex: nextIdx, isPlaying: true, progress: 0 };
+  }
+
+  // SMART SHUFFLE PLAYBACK (isShuffle === true)
+  const curTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
+  const curKey = getTrackKey(curTrack);
+  let played = state.playedShuffleTrackIds || [];
+  if (curKey && !played.includes(curKey)) {
+    played = [...played, curKey];
+  }
+
+  const shuffleHist = state.shuffleHistory || [];
+  const histIdx = state.shuffleHistoryIndex ?? -1;
+
+  // If user previously clicked 'prev' and is stepping forward through already-visited shuffle history
+  if (histIdx >= 0 && histIdx < shuffleHist.length - 1) {
+    const nextHistIdx = histIdx + 1;
+    const targetQueueIdx = shuffleHist[nextHistIdx];
+    if (targetQueueIdx >= 0 && targetQueueIdx < state.queue.length) {
+      return {
+        currentTrackIndex: targetQueueIdx,
+        shuffleHistoryIndex: nextHistIdx,
+        isPlaying: true,
+        progress: 0,
+        playedShuffleTrackIds: played,
+      };
+    }
+  }
+
+  // Find candidate tracks that have NOT been played yet in this shuffle cycle
+  const unplayedCandidateIndices = state.queue
+    .map((t, idx) => ({ key: getTrackKey(t), idx }))
+    .filter(item => item.idx !== state.currentTrackIndex && !played.includes(item.key))
+    .map(item => item.idx);
+
+  // If there are unplayed tracks available in queue, pick a truly random one
+  if (unplayedCandidateIndices.length > 0) {
+    const randomPick = unplayedCandidateIndices[Math.floor(Math.random() * unplayedCandidateIndices.length)];
+    const chosenTrack = state.queue[randomPick];
+    const chosenKey = getTrackKey(chosenTrack);
+    const newPlayed = chosenKey ? [...played, chosenKey] : played;
+    const newHistory = [...shuffleHist.slice(0, Math.max(0, histIdx + 1)), randomPick];
+
+    return {
+      currentTrackIndex: randomPick,
+      shuffleHistory: newHistory,
+      shuffleHistoryIndex: newHistory.length - 1,
+      playedShuffleTrackIds: newPlayed,
+      isPlaying: true,
+      progress: 0,
+    };
+  }
+
+  // All tracks in queue have been played!
+  if (isNaturalEnd && state.repeatMode !== 'all') {
+    // Natural completion of the entire queue without repeat
+    return {
+      isPlaying: false,
+      progress: 0,
+      playedShuffleTrackIds: [],
+      shuffleHistory: [],
+      shuffleHistoryIndex: -1,
+    };
+  }
+
+  // Repeat 'all' is active OR user manually clicked 'next' button
+  // Reset shuffle cycle and pick a random track (other than current if queue > 1)
+  const candidateIndices = state.queue
+    .map((_, idx) => idx)
+    .filter(idx => state.queue.length <= 1 || idx !== state.currentTrackIndex);
+
+  const resetTargetIdx = candidateIndices.length > 0
+    ? candidateIndices[Math.floor(Math.random() * candidateIndices.length)]
+    : 0;
+
+  const resetTrack = state.queue[resetTargetIdx];
+  const resetKey = getTrackKey(resetTrack);
+
+  return {
+    currentTrackIndex: resetTargetIdx,
+    shuffleHistory: [resetTargetIdx],
+    shuffleHistoryIndex: 0,
+    playedShuffleTrackIds: resetKey ? [resetKey] : [],
+    isPlaying: true,
+    progress: 0,
+  };
+}
+
+// Keep a shuffle choice stable while the next file is loading, without changing history.
+let planned: { keys:unknown[]; update:Partial<PlayerState> } | undefined;
+export function planNext(state:PlayerState) {
+  const keys = [state.queue, state.currentTrackIndex, state.isShuffle, state.repeatMode,
+    state.shuffleHistory, state.shuffleHistoryIndex, state.playedShuffleTrackIds];
+  if (!planned || keys.some((value,i)=>value!==planned!.keys[i])) {
+    planned = { keys, update:chooseNext(state,true) };
+  }
+  return planned.update;
+}
+
 export const usePlayerStore = create<PlayerState>()(
   persist(
     (set) => ({
@@ -196,107 +311,9 @@ export const usePlayerStore = create<PlayerState>()(
       })),
 
       nextTrack: (isNaturalEnd = false) => set((state) => {
-        if (state.queue.length === 0) return state;
-        
-        if (isNaturalEnd && state.repeatMode === 'one') {
-          return { progress: 0, isPlaying: true };
-        }
-
-        // LINEAR PLAYBACK (isShuffle === false)
-        if (!state.isShuffle) {
-          let nextIdx = state.currentTrackIndex + 1;
-          if (nextIdx >= state.queue.length) {
-            if (isNaturalEnd && state.repeatMode !== 'all') {
-              return { isPlaying: false, progress: 0 };
-            }
-            nextIdx = 0;
-          }
-          return { currentTrackIndex: nextIdx, isPlaying: true, progress: 0 };
-        }
-
-        // SMART SHUFFLE PLAYBACK (isShuffle === true)
-        const curTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
-        const curKey = getTrackKey(curTrack);
-        let played = state.playedShuffleTrackIds || [];
-        if (curKey && !played.includes(curKey)) {
-          played = [...played, curKey];
-        }
-
-        const shuffleHist = state.shuffleHistory || [];
-        const histIdx = state.shuffleHistoryIndex ?? -1;
-
-        // If user previously clicked 'prev' and is stepping forward through already-visited shuffle history
-        if (histIdx >= 0 && histIdx < shuffleHist.length - 1) {
-          const nextHistIdx = histIdx + 1;
-          const targetQueueIdx = shuffleHist[nextHistIdx];
-          if (targetQueueIdx >= 0 && targetQueueIdx < state.queue.length) {
-            return {
-              currentTrackIndex: targetQueueIdx,
-              shuffleHistoryIndex: nextHistIdx,
-              isPlaying: true,
-              progress: 0,
-              playedShuffleTrackIds: played,
-            };
-          }
-        }
-
-        // Find candidate tracks that have NOT been played yet in this shuffle cycle
-        const unplayedCandidateIndices = state.queue
-          .map((t, idx) => ({ key: getTrackKey(t), idx }))
-          .filter(item => item.idx !== state.currentTrackIndex && !played.includes(item.key))
-          .map(item => item.idx);
-
-        // If there are unplayed tracks available in queue, pick a truly random one
-        if (unplayedCandidateIndices.length > 0) {
-          const randomPick = unplayedCandidateIndices[Math.floor(Math.random() * unplayedCandidateIndices.length)];
-          const chosenTrack = state.queue[randomPick];
-          const chosenKey = getTrackKey(chosenTrack);
-          const newPlayed = chosenKey ? [...played, chosenKey] : played;
-          const newHistory = [...shuffleHist.slice(0, Math.max(0, histIdx + 1)), randomPick];
-
-          return {
-            currentTrackIndex: randomPick,
-            shuffleHistory: newHistory,
-            shuffleHistoryIndex: newHistory.length - 1,
-            playedShuffleTrackIds: newPlayed,
-            isPlaying: true,
-            progress: 0,
-          };
-        }
-
-        // All tracks in queue have been played!
-        if (isNaturalEnd && state.repeatMode !== 'all') {
-          // Natural completion of the entire queue without repeat
-          return {
-            isPlaying: false,
-            progress: 0,
-            playedShuffleTrackIds: [],
-            shuffleHistory: [],
-            shuffleHistoryIndex: -1,
-          };
-        }
-
-        // Repeat 'all' is active OR user manually clicked 'next' button
-        // Reset shuffle cycle and pick a random track (other than current if queue > 1)
-        const candidateIndices = state.queue
-          .map((_, idx) => idx)
-          .filter(idx => state.queue.length <= 1 || idx !== state.currentTrackIndex);
-
-        const resetTargetIdx = candidateIndices.length > 0
-          ? candidateIndices[Math.floor(Math.random() * candidateIndices.length)]
-          : 0;
-
-        const resetTrack = state.queue[resetTargetIdx];
-        const resetKey = getTrackKey(resetTrack);
-
-        return {
-          currentTrackIndex: resetTargetIdx,
-          shuffleHistory: [resetTargetIdx],
-          shuffleHistoryIndex: 0,
-          playedShuffleTrackIds: resetKey ? [resetKey] : [],
-          isPlaying: true,
-          progress: 0,
-        };
+        const update = isNaturalEnd ? planNext(state) : chooseNext(state,false);
+        planned = undefined;
+        return update;
       }),
 
       prevTrack: () => set((state) => {

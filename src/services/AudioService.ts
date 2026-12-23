@@ -1,10 +1,11 @@
+import { useFade } from "./fade";
 import { createSpace } from './space';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile, writeFile, mkdir } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import * as mm from 'music-metadata-browser';
-import { usePlayerStore } from '../store/usePlayerStore';
+import { planNext, usePlayerStore } from '../store/usePlayerStore';
 import { useCacheStore } from '../store/useCacheStore';
 import { Track } from '../types';
 import { fetchMoreWaveTracks } from './WaveRecommendationService';
@@ -75,15 +76,16 @@ export class AudioService {
 
   private startSource(load: number) {
     this.resumeAudioContext();
-    this.audio.play().catch(e => {
-      if(e.name !== 'AbortError' && e.name !== 'NotSupportedError') this.playbackFailed(load,e);
+    this.audio.play().catch((e) => {
+      if (e.name !== "AbortError" && e.name !== "NotSupportedError")
+        this.playbackFailed(load, e);
     });
   }
 
   private loadTrack(track: Track, play: boolean, resume = false) {
-    const job = this._loadTrack(track,play,resume);
+    const job = this._loadTrack(track, play, resume);
     const load = this.currentLoadId;
-    void job.catch(e => this.playbackFailed(load,e));
+    void job.catch((e) => this.playbackFailed(load, e));
   }
 
   // Equalizer & Audio Graph
@@ -96,49 +98,304 @@ export class AudioService {
   private eqBands: BiquadFilterNode[] = [];
   public eqFrequencies = [60, 150, 400, 1000, 2400, 15000];
 
+  // Only the active deck drives the store, media session and listening statistics.
+  private standby = document.createElement("audio");
+  private mix?: GainNode;
+  private spareMix?: GainNode;
+  private pending?: {
+    track: Track;
+    url?: string;
+    ready?: boolean;
+    fading?: boolean;
+    blocked?: boolean;
+  };
+  private listen(event: string, handler: () => void) {
+    for (const deck of [this.audio, this.standby]) {
+      deck.addEventListener(event, () => {
+        if (this.audio === deck) handler();
+      });
+    }
+  }
+
+  private upcoming() {
+    const s = usePlayerStore.getState();
+    if (s.repeatMode === "one" || s.currentTrackIndex < 0) return;
+    const next = s.queue[planNext(s).currentTrackIndex ?? -1];
+    return next?.id !== s.queue[s.currentTrackIndex]?.id ? next : undefined;
+  }
+
+  private resetMix() {
+    for (const node of [this.mix, this.spareMix]) {
+      if (!node) continue;
+      node.gain.cancelScheduledValues(0);
+      node.gain.value = 1;
+    }
+  }
+
+  private cancelOverlap() {
+    if (!this.pending?.fading) return;
+    this.pending.fading = false;
+    this.standby.pause();
+    this.standby.currentTime = 0;
+    this.resetMix();
+  }
+
+  private discardNext() {
+    const p = this.pending;
+    if (!p) return;
+    this.cancelOverlap();
+    this.pending = undefined;
+    this.standby.removeAttribute("src");
+    this.standby.load();
+    if (p.url) URL.revokeObjectURL(p.url);
+  }
+
+  // A skip during preload should join the native download, not launch another one.
+  private inFlight?: { id: string; token: string; request: Promise<string> };
+  private yandexStream(id: string, token: string, duration: number) {
+    if (this.inFlight?.id === id && this.inFlight.token === token)
+      return this.inFlight.request;
+    const request = resolveStream("get_yandex_stream", {
+      trackId: id,
+      token,
+      duration,
+    }).finally(() => {
+      if (this.inFlight?.request === request) this.inFlight = undefined;
+    });
+    this.inFlight = { id, token, request };
+    return request;
+  }
+
+  private async prepare(track: Track) {
+    this.pending = { track };
+    const job = this.pending;
+    const ya = this.yandexId(track);
+    const token = localStorage.getItem("yandex_access_token");
+    const path =
+      (!ya &&
+        (track.cachedFilePath ||
+          useCacheStore.getState().cachedTracks[track.id]?.cachedPath)) ||
+      (await invoke<string>("get_cached_track_path", {
+        trackId: track.id,
+        duration: track.duration,
+      }).catch(() => null));
+    if (job !== this.pending) return;
+    let file = path ? "local:" + path : track.filePath;
+    if (!path && ya) {
+      if (!token) return;
+      file = await this.yandexStream(ya, token, track.duration);
+    }
+    if (!file || this.pending !== job) return;
+    const media = await this.mediaSource(file, this.currentLoadId);
+    if (!media) return;
+    if (this.pending !== job) {
+      if (media.owned) URL.revokeObjectURL(media.owned);
+      return;
+    }
+    job.url = media.owned;
+    this.standby.preload = "auto";
+    this.standby.src = media.src;
+    this.standby.load();
+    job.ready = true;
+  }
+
+  private usable(track: Track) {
+    const dur = this.standby.duration;
+    return (
+      this.pending?.track.id === track.id &&
+      this.pending.ready &&
+      !this.standby.error &&
+      this.standby.readyState >= 2 &&
+      Number.isFinite(dur) &&
+      dur > 0 &&
+      (!this.yandexId(track) ||
+        (track.duration > 0
+          ? Math.abs(dur - track.duration) <=
+            Math.max(4, track.duration * 0.025)
+          : dur > 35))
+    );
+  }
+
+  private transition() {
+    if (
+      this.isLoadingTrack ||
+      this.audio.paused ||
+      this.audio.seeking ||
+      this.audio.ended ||
+      this.assignedLoad !== this.currentLoadId ||
+      !Number.isFinite(this.audio.duration)
+    )
+      return;
+    const left =
+      (this.audio.duration - this.audio.currentTime) / this.audio.playbackRate;
+    const seconds = useFade.getState().seconds;
+    if (!this.pending && left > 30 + seconds) return;
+    const track = this.upcoming();
+    if (this.pending && this.pending.track.id !== track?.id) this.discardNext();
+    if (!track) return;
+    if (!this.pending) {
+      // A speculative failure must never interrupt playback or suppress the normal retry.
+      void this.prepare(track).catch(() => {});
+      return;
+    }
+    const job = this.pending,
+      ctx = this.audioCtx,
+      a = this.mix,
+      b = this.spareMix;
+    if (
+      !seconds ||
+      !job ||
+      job.blocked ||
+      job.fading ||
+      !a ||
+      !b ||
+      ctx?.state !== "running" ||
+      left <= 0 ||
+      left > seconds ||
+      !this.usable(track) ||
+      this.standby.readyState < 3 ||
+      left > this.standby.duration / (2 * this.audio.playbackRate)
+    )
+      return;
+    job.fading = true;
+    this.standby.playbackRate = this.audio.playbackRate;
+    b.gain.value = 0;
+    void this.standby
+      .play()
+      .then(() => {
+        if (job !== this.pending || !job.fading) return;
+        const now = ctx.currentTime;
+        const end =
+          now +
+          Math.max(
+            0.01,
+            (this.audio.duration - this.audio.currentTime) /
+              this.audio.playbackRate,
+          );
+        a.gain.setValueAtTime(1, now).linearRampToValueAtTime(0, end);
+        b.gain.setValueAtTime(0, now).linearRampToValueAtTime(1, end);
+      })
+      .catch(() => {
+        if (job !== this.pending) return;
+        job.blocked = true;
+        this.cancelOverlap();
+      });
+  }
+
+  private adopt(track: Track, play: boolean) {
+    if (!this.usable(track)) return false;
+    const job = this.pending!;
+    this.pending = undefined;
+    this.assignedLoad = ++this.currentLoadId;
+    this.isLoadingTrack =
+      this.failedLoad =
+      this.invalidSource =
+      this.isFallingBack =
+        false;
+    // Keep the gesture-authorized element on iOS unless the second deck is already playing.
+    if ((isIOS && this.standby.paused) || (this.source && !this.mix)) {
+      this.audio.src = this.standby.src;
+      this.audio.load();
+    } else {
+      [this.audio, this.standby] = [this.standby, this.audio];
+      [this.mix, this.spareMix] = [this.spareMix, this.mix];
+    }
+    this.standby.pause();
+    this.standby.removeAttribute("src");
+    this.standby.load();
+    this.resetMix();
+    if (this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+    this.ownedUrl = job.url;
+    this.syncSound();
+    this.applyVolume(usePlayerStore.getState().volume);
+    this.heard = this.lastPosition = this.audio.currentTime;
+    usePlayerStore.getState().setProgress(this.lastPosition);
+    if (play && this.audio.paused) this.startSource(this.currentLoadId);
+    if (!play) this.audio.pause();
+    return true;
+  }
+
+  private yandexId(track: Track) {
+    const file = track.filePath || "";
+    if (file.startsWith("yandex:")) return file.split(":")[1];
+    if (file.startsWith("blob:") && track.album === "Yandex Music")
+      return track.id.replace(/^ya_/, "");
+    if (!/^(https?:|data:|blob:)/.test(file))
+      return /^ya_(\d+)/.exec(track.id)?.[1];
+  }
+
   constructor() {
     this.audio = new Audio();
-    this.audio.addEventListener("playing", () => {
-      if (this.assignedLoad !== this.currentLoadId || this.fallbackFor !== this.currentLoadId || this.notifiedFallback === this.currentLoadId) return;
+    this.standby.setAttribute("playsinline", "true");
+    useFade.subscribe(({ seconds }) => {
+      this.cancelOverlap();
+      if (seconds) this.initEqualizer();
+    });
+    for (const deck of [this.audio, this.standby]) {
+      const stop = () => {
+        if (deck === this.standby && this.pending?.fading) {
+          this.pending.blocked = true;
+          this.cancelOverlap();
+        }
+      };
+      deck.addEventListener("error", stop);
+      deck.addEventListener("waiting", stop);
+    }
+    this.listen("seeking", () => this.cancelOverlap());
+    this.listen("waiting", () => this.cancelOverlap());
+    this.listen("playing", () => {
+      if (
+        this.assignedLoad !== this.currentLoadId ||
+        this.fallbackFor !== this.currentLoadId ||
+        this.notifiedFallback === this.currentLoadId
+      )
+        return;
       this.notifiedFallback = this.currentLoadId;
       if (localStorage.getItem("yandex_access_token")) {
-        window.dispatchEvent(new CustomEvent("aura-audio-notice", {detail:"Играет резервный источник"}));
+        window.dispatchEvent(
+          new CustomEvent("aura-audio-notice", {
+            detail: "Играет резервный источник",
+          }),
+        );
       }
     });
-    this.audio.setAttribute('playsinline', 'true');
-    this.audio.setAttribute('webkit-playsinline', 'true');
+    this.audio.setAttribute("playsinline", "true");
+    this.audio.setAttribute("webkit-playsinline", "true");
     (this.audio as any).playsInline = true;
-    this.audio.removeAttribute('crossorigin');
+    this.audio.removeAttribute("crossorigin");
     this.audio.crossOrigin = null;
 
-    if (typeof navigator !== 'undefined' && 'audioSession' in navigator) {
+    if (typeof navigator !== "undefined" && "audioSession" in navigator) {
       try {
-        (navigator as any).audioSession.type = 'playback';
+        (navigator as any).audioSession.type = "playback";
       } catch (e) {}
     }
 
     // Mobile user-gesture unlock for AudioContext
-    if (typeof window !== 'undefined') {
+    if (typeof window !== "undefined") {
       const unlockAudio = () => {
-        if (this.audioCtx && this.audioCtx.state !== 'running') {
+        if (useFade.getState().seconds && !this.audioCtx) this.initEqualizer();
+        if (this.audioCtx && this.audioCtx.state !== "running") {
           this.audioCtx.resume().catch(() => {});
         }
       };
-      window.addEventListener('touchstart', unlockAudio, { passive: true });
-      window.addEventListener('touchend', unlockAudio, { passive: true });
-      window.addEventListener('click', unlockAudio, { passive: true });
-      window.addEventListener('keydown', unlockAudio, { passive: true });
+      window.addEventListener("touchstart", unlockAudio, { passive: true });
+      window.addEventListener("touchend", unlockAudio, { passive: true });
+      window.addEventListener("click", unlockAudio, { passive: true });
+      window.addEventListener("keydown", unlockAudio, { passive: true });
     }
-    
+
     // Инициализируем громкость с учетом кривой
     this.applyVolume(usePlayerStore.getState().volume ?? 1);
-    
+
     this.syncSound();
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && usePlayerStore.getState().isPlaying) this.resumeAudioContext();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && usePlayerStore.getState().isPlaying)
+        this.resumeAudioContext();
     });
     // Подписываемся на события аудио
-    this.audio.addEventListener('timeupdate', () => {
+    this.listen("timeupdate", () => {
+      this.transition();
       const delta = this.audio.currentTime - this.lastPosition;
       if (!this.audio.seeking && delta > 0 && delta < 2) this.heard += delta;
       this.lastPosition = this.audio.currentTime;
@@ -148,131 +405,198 @@ export class AudioService {
         this.updateMediaSessionPosition();
       }
       if (curSec > 0 && curSec % 10 === 0) {
-        const curTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];
+        const curTrack =
+          usePlayerStore.getState().queue[
+            usePlayerStore.getState().currentTrackIndex
+          ];
         if (curTrack) {
-          pocketBaseService.updateDevicePresence(curTrack, this.audio.currentTime, true);
+          pocketBaseService.updateDevicePresence(
+            curTrack,
+            this.audio.currentTime,
+            true,
+          );
         }
       }
     });
 
-    this.audio.addEventListener('play', () => {
-      if (typeof window !== 'undefined' && 'mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'playing';
+    this.listen("play", () => {
+      if (typeof window !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "playing";
       }
-      const curTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];
+      const curTrack =
+        usePlayerStore.getState().queue[
+          usePlayerStore.getState().currentTrackIndex
+        ];
       if (curTrack) {
-        pocketBaseService.updateDevicePresence(curTrack, this.audio.currentTime, true);
+        pocketBaseService.updateDevicePresence(
+          curTrack,
+          this.audio.currentTime,
+          true,
+        );
       }
     });
 
-    this.audio.addEventListener('pause', () => {
-      if (typeof window !== 'undefined' && 'mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'paused';
+    this.listen("pause", () => {
+      if (!this.audio.ended && this.audio.paused) this.cancelOverlap();
+      if (typeof window !== "undefined" && "mediaSession" in navigator) {
+        navigator.mediaSession.playbackState = "paused";
       }
-      const curTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];
+      const curTrack =
+        usePlayerStore.getState().queue[
+          usePlayerStore.getState().currentTrackIndex
+        ];
       if (curTrack) {
-        pocketBaseService.updateDevicePresence(curTrack, this.audio.currentTime, false);
+        pocketBaseService.updateDevicePresence(
+          curTrack,
+          this.audio.currentTime,
+          false,
+        );
       }
     });
 
-    this.audio.addEventListener('durationchange', () => {
+    this.listen("durationchange", () => {
       this.updateMediaSessionPosition();
     });
 
-    this.audio.addEventListener('seeked', () => {
+    this.listen("seeked", () => {
       this.updateMediaSessionPosition();
       const state = usePlayerStore.getState();
-      if (!this.isLoadingTrack && state.isPlaying && this.audio.paused && this.audio.src) {
+      if (
+        !this.isLoadingTrack &&
+        state.isPlaying &&
+        this.audio.paused &&
+        this.audio.src
+      ) {
         this.resumeAudioContext();
         const playPromise = this.audio.play();
         if (playPromise !== undefined) {
-          playPromise.catch(e => {
-            if (e.name !== 'AbortError') console.error('Auto-resume after seek error:', e);
+          playPromise.catch((e) => {
+            if (e.name !== "AbortError")
+              console.error("Auto-resume after seek error:", e);
           });
         }
       }
     });
 
     // Регистрируем обработчики управления для экрана блокировки / шторки уведомлений / гарнитуры
-    if (typeof window !== 'undefined' && 'mediaSession' in navigator) {
+    if (typeof window !== "undefined" && "mediaSession" in navigator) {
       try {
-        navigator.mediaSession.setActionHandler('play', () => {
+        navigator.mediaSession.setActionHandler("play", () => {
           usePlayerStore.getState().setIsPlaying(true);
         });
-        navigator.mediaSession.setActionHandler('pause', () => {
+        navigator.mediaSession.setActionHandler("pause", () => {
           usePlayerStore.getState().setIsPlaying(false);
         });
-        navigator.mediaSession.setActionHandler('previoustrack', () => {
+        navigator.mediaSession.setActionHandler("previoustrack", () => {
           usePlayerStore.getState().prevTrack();
         });
-        navigator.mediaSession.setActionHandler('nexttrack', () => {
+        navigator.mediaSession.setActionHandler("nexttrack", () => {
           usePlayerStore.getState().nextTrack();
         });
-        navigator.mediaSession.setActionHandler('seekto', (details) => {
+        navigator.mediaSession.setActionHandler("seekto", (details) => {
           if (details.seekTime !== undefined) {
             usePlayerStore.getState().setProgress(details.seekTime);
           }
         });
-        navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        navigator.mediaSession.setActionHandler("seekbackward", (details) => {
           const skipTime = details.seekOffset || 10;
-          usePlayerStore.getState().setProgress(Math.max(this.audio.currentTime - skipTime, 0));
+          usePlayerStore
+            .getState()
+            .setProgress(Math.max(this.audio.currentTime - skipTime, 0));
         });
-        navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        navigator.mediaSession.setActionHandler("seekforward", (details) => {
           const skipTime = details.seekOffset || 10;
-          usePlayerStore.getState().setProgress(Math.min(this.audio.currentTime + skipTime, this.audio.duration || 0));
+          usePlayerStore
+            .getState()
+            .setProgress(
+              Math.min(
+                this.audio.currentTime + skipTime,
+                this.audio.duration || 0,
+              ),
+            );
         });
       } catch (e) {
-        console.warn('MediaSession action handler registration error:', e);
+        console.warn("MediaSession action handler registration error:", e);
       }
     }
 
     // Global listener for Android native media notification actions
-    if (typeof window !== 'undefined') {
-      (window as any).__AURA_ON_MEDIA_ACTION__ = (action: string, val?: number) => {
+    if (typeof window !== "undefined") {
+      (window as any).__AURA_ON_MEDIA_ACTION__ = (
+        action: string,
+        val?: number,
+      ) => {
         const store = usePlayerStore.getState();
-        if (action === 'play_pause') {
+        if (action === "play_pause") {
           store.togglePlayPause();
-        } else if (action === 'next') {
+        } else if (action === "next") {
           store.nextTrack(false);
-        } else if (action === 'prev') {
+        } else if (action === "prev") {
           store.prevTrack();
-        } else if (action === 'repeat') {
+        } else if (action === "repeat") {
           store.toggleRepeat();
-        } else if (action === 'seek' && typeof val === 'number') {
+        } else if (action === "seek" && typeof val === "number") {
           store.setProgress(val);
         }
       };
     }
 
-    this.audio.addEventListener('stalled', () => {
+    this.listen("stalled", () => {
       const state = usePlayerStore.getState();
-      if (!this.isLoadingTrack && state.isPlaying && this.audio.paused && this.audio.src && this.audio.readyState >= 2) {
+      if (
+        !this.isLoadingTrack &&
+        state.isPlaying &&
+        this.audio.paused &&
+        this.audio.src &&
+        this.audio.readyState >= 2
+      ) {
         this.resumeAudioContext();
         this.audio.play().catch(() => {});
       }
     });
 
-    this.audio.addEventListener('loadedmetadata', () => {
+    this.listen("loadedmetadata", () => {
       const dur = this.audio.duration;
       const state = usePlayerStore.getState();
-      const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
+      const currentTrack =
+        state.currentTrackIndex >= 0
+          ? state.queue[state.currentTrackIndex]
+          : null;
 
       // Intercept 29-30s preview tracks (when song is supposed to be full track)
-      if (this.assignedLoad === this.currentLoadId && !this.failedLoad && !this.isLoadingTrack && !this.isFallingBack && currentTrack && Number.isFinite(dur) && dur>0 &&
-          currentTrack.filePath?.startsWith("yandex:") && (currentTrack.duration>0 ? Math.abs(dur-currentTrack.duration)>Math.max(4,currentTrack.duration*.025) : dur<=35)) {
-        const generation=this.currentLoadId;
+      if (
+        this.assignedLoad === this.currentLoadId &&
+        !this.failedLoad &&
+        !this.isLoadingTrack &&
+        !this.isFallingBack &&
+        currentTrack &&
+        Number.isFinite(dur) &&
+        dur > 0 &&
+        currentTrack.filePath?.startsWith("yandex:") &&
+        (currentTrack.duration > 0
+          ? Math.abs(dur - currentTrack.duration) >
+            Math.max(4, currentTrack.duration * 0.025)
+          : dur <= 35)
+      ) {
+        const generation = this.currentLoadId;
         this.audio.pause();
-        console.warn(`[AudioService] Detected 29-30s preview (${dur.toFixed(1)}s vs expected ${currentTrack.duration}s). Automatically replacing with full track...`);
-        void this.handlePreviewFallback(currentTrack).then(ok=>{if(!ok)this.playbackFailed(generation,Error("wrong_audio"))});
+        console.warn(
+          `[AudioService] Detected 29-30s preview (${dur.toFixed(1)}s vs expected ${currentTrack.duration}s). Automatically replacing with full track...`,
+        );
+        void this.handlePreviewFallback(currentTrack).then((ok) => {
+          if (!ok) this.playbackFailed(generation, Error("wrong_audio"));
+        });
       }
     });
 
-    this.audio.addEventListener('error', async () => {
+    this.listen("error", async () => {
       if (this.failedLoad || this.assignedLoad !== this.currentLoadId) return;
-      console.warn('Audio element error:', this.audio.error);
+      console.warn("Audio element error:", this.audio.error);
       // If error happened with crossOrigin, retry without crossOrigin first
       if (this.audio.crossOrigin) {
-        console.warn('[AudioService] Retrying audio load without crossOrigin...');
+        console.warn(
+          "[AudioService] Retrying audio load without crossOrigin...",
+        );
         this.audio.crossOrigin = null;
         const currentSrc = this.audio.src;
         if (currentSrc && currentSrc !== window.location.href) {
@@ -284,26 +608,50 @@ export class AudioService {
       }
 
       const state = usePlayerStore.getState();
-      const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
-      if (currentTrack && !this.isLoadingTrack && !this.isFallingBack && this.audio.getAttribute("src")) {
-        const load=this.currentLoadId;
-        if(!await this.handlePreviewFallback(currentTrack)) this.playbackFailed(load,this.audio.error);
+      const currentTrack =
+        state.currentTrackIndex >= 0
+          ? state.queue[state.currentTrackIndex]
+          : null;
+      if (
+        currentTrack &&
+        !this.isLoadingTrack &&
+        !this.isFallingBack &&
+        this.audio.getAttribute("src")
+      ) {
+        const load = this.currentLoadId;
+        if (!(await this.handlePreviewFallback(currentTrack)))
+          this.playbackFailed(load, this.audio.error);
       }
     });
-    
-    this.audio.addEventListener('ended', async () => {
+
+    this.listen("ended", async () => {
       // Защита от ложных срабатываний ended при сбросе src или во время переключения
-      if (this.failedLoad || this.isLoadingTrack || this.assignedLoad !== this.currentLoadId) return;
+      if (
+        this.failedLoad ||
+        this.isLoadingTrack ||
+        this.assignedLoad !== this.currentLoadId
+      )
+        return;
       if (!this.audio.src || this.audio.src === window.location.href) return;
       if (isNaN(this.audio.duration) || this.audio.duration <= 0) return;
       if (Math.abs(this.audio.currentTime - this.audio.duration) > 2) return;
 
       const state = usePlayerStore.getState();
-      const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
+      const currentTrack =
+        state.currentTrackIndex >= 0
+          ? state.queue[state.currentTrackIndex]
+          : null;
 
       // PREVENT PREMATURE SKIP ON 29-30 SECOND PREVIEWS!
-      if (this.audio.duration > 0 && this.audio.duration <= 35 && currentTrack && (currentTrack.duration > 45 || !currentTrack.duration)) {
-        console.warn('[AudioService] Track ended at preview length (<35s). Attempting full stream fallback instead of skipping...');
+      if (
+        this.audio.duration > 0 &&
+        this.audio.duration <= 35 &&
+        currentTrack &&
+        (currentTrack.duration > 45 || !currentTrack.duration)
+      ) {
+        console.warn(
+          "[AudioService] Track ended at preview length (<35s). Attempting full stream fallback instead of skipping...",
+        );
         const recovered = await this.handlePreviewFallback(currentTrack);
         if (recovered) {
           return;
@@ -316,7 +664,7 @@ export class AudioService {
           listenedSeconds: this.heard,
           totalDuration: this.audio.duration || currentTrack.duration,
           isSkipped: false,
-          isCompleted: true
+          isCompleted: true,
         });
       }
 
@@ -325,17 +673,20 @@ export class AudioService {
 
       this.heard = this.lastPosition = 0;
       state.nextTrack(true);
-      
+
       // Fix: Если трек остался тот же (например, включен repeat "one"), вручную перезапускаем плеер с 0:00
       setTimeout(() => {
         const newState = usePlayerStore.getState();
-        if (newState.isPlaying && newState.currentTrackIndex === state.currentTrackIndex) {
+        if (
+          newState.isPlaying &&
+          newState.currentTrackIndex === state.currentTrackIndex
+        ) {
           this.audio.currentTime = 0;
           this.resumeAudioContext();
           const playPromise = this.audio.play();
           if (playPromise !== undefined) {
-            playPromise.catch(e => {
-              if (e.name !== 'AbortError') console.error(e);
+            playPromise.catch((e) => {
+              if (e.name !== "AbortError") console.error(e);
             });
           }
         }
@@ -348,8 +699,13 @@ export class AudioService {
       if (state.volume !== prevState.volume) {
         this.applyVolume(state.volume);
       }
-      
-      if (state.sound !== prevState.sound || state.eqBands !== prevState.eqBands || state.eqPreAmp !== prevState.eqPreAmp) this.syncSound();
+
+      if (
+        state.sound !== prevState.sound ||
+        state.eqBands !== prevState.eqBands ||
+        state.eqPreAmp !== prevState.eqPreAmp
+      )
+        this.syncSound();
       if (this.audioCtx) {
         if (state.eqBands !== prevState.eqBands) {
           state.eqBands.forEach((val, i) => this.setEqBand(i, val));
@@ -361,15 +717,24 @@ export class AudioService {
 
       // Sync Repeat Mode change to native Android notification & MediaSession
       if (state.repeatMode !== prevState.repeatMode) {
-        const curTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
+        const curTrack =
+          state.currentTrackIndex >= 0
+            ? state.queue[state.currentTrackIndex]
+            : null;
         if (curTrack) {
           this.updateMediaSession(curTrack, state.isPlaying);
         }
       }
 
       // Трек изменился (индекс изменился или сама очередь поменялась так, что трек стал другим)
-      const currentTrack = state.currentTrackIndex >= 0 ? state.queue[state.currentTrackIndex] : null;
-      const prevTrack = prevState.currentTrackIndex >= 0 ? prevState.queue[prevState.currentTrackIndex] : null;
+      const currentTrack =
+        state.currentTrackIndex >= 0
+          ? state.queue[state.currentTrackIndex]
+          : null;
+      const prevTrack =
+        prevState.currentTrackIndex >= 0
+          ? prevState.queue[prevState.currentTrackIndex]
+          : null;
 
       let trackChanged = false;
       if (currentTrack?.id !== prevTrack?.id) {
@@ -389,44 +754,69 @@ export class AudioService {
             listenedSeconds: listened,
             totalDuration: dur,
             isSkipped,
-            isCompleted
+            isCompleted,
           });
         }
 
         if (!currentTrack) {
+          this.discardNext();
           this.currentLoadId++;
           this.isLoadingTrack = false;
-          this.audio.removeAttribute('src');
+          this.audio.removeAttribute("src");
           this.audio.load();
+          if (this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+          this.ownedUrl = undefined;
           this.updateMediaSession(null, false);
           pocketBaseService.updateDevicePresence(null, 0, false);
           return;
         }
-        this.loadTrack(currentTrack, state.isPlaying);
+        if (!this.adopt(currentTrack, state.isPlaying))
+          this.loadTrack(currentTrack, state.isPlaying);
         this.updateMediaSession(currentTrack, state.isPlaying);
         state.addToHistory(currentTrack);
-        pocketBaseService.updateDevicePresence(currentTrack, 0, state.isPlaying);
+        pocketBaseService.updateDevicePresence(
+          currentTrack,
+          0,
+          state.isPlaying,
+        );
 
         // Infinite Wave: if playing wave tracks and near end of queue, fetch next batch from Yandex Wave
-        if (currentTrack.id.startsWith('vibe_')) {
+        if (currentTrack.id.startsWith("vibe_")) {
           const remaining = state.queue.length - 1 - state.currentTrackIndex;
           if (remaining <= 3) {
             const lastTrack = state.queue[state.queue.length - 1];
-            const lastId = lastTrack?.filePath?.replace('yandex:', '');
+            const lastId = lastTrack?.filePath?.replace("yandex:", "");
             fetchMoreWaveTracks(lastId).catch(() => {});
           }
         }
       }
 
+      if (
+        this.pending &&
+        (state.queue !== prevState.queue ||
+          state.isShuffle !== prevState.isShuffle ||
+          state.repeatMode !== prevState.repeatMode) &&
+        this.upcoming()?.id !== this.pending.track.id
+      )
+        this.discardNext();
+      if (!state.isPlaying || state.sound !== prevState.sound)
+        this.cancelOverlap();
       // Play/Pause изменилось
       if (!trackChanged && state.isPlaying !== prevState.isPlaying) {
-        if (typeof window !== 'undefined' && 'mediaSession' in navigator) {
-          navigator.mediaSession.playbackState = state.isPlaying ? 'playing' : 'paused';
+        if (typeof window !== "undefined" && "mediaSession" in navigator) {
+          navigator.mediaSession.playbackState = state.isPlaying
+            ? "playing"
+            : "paused";
         }
         if (state.isPlaying && state.currentTrackIndex >= 0) {
           this.resumeAudioContext();
           if (!currentTrack || this.isLoadingTrack) return;
-          if (this.failedLoad || this.audio.error || !this.audio.src || this.audio.src === window.location.href) {
+          if (
+            this.failedLoad ||
+            this.audio.error ||
+            !this.audio.src ||
+            this.audio.src === window.location.href
+          ) {
             this.loadTrack(currentTrack, true, true);
             return;
           }
@@ -435,17 +825,23 @@ export class AudioService {
           this.audio.pause();
         }
       }
-      
+
       // ВАЖНО: не применяем прогресс, если трек только что переключился!
-      if (!trackChanged && Math.abs(state.progress - this.audio.currentTime) > 1) {
+      if (
+        !trackChanged &&
+        Math.abs(state.progress - this.audio.currentTime) > 1
+      ) {
         if (!isNaN(this.audio.duration) && this.audio.duration > 0) {
           try {
-            const targetTime = Math.min(state.progress, Math.max(0, this.audio.duration - 0.2));
+            const targetTime = Math.min(
+              state.progress,
+              Math.max(0, this.audio.duration - 0.2),
+            );
             if (targetTime >= 0) {
               this.audio.currentTime = targetTime;
             }
           } catch (e) {
-            console.error('Error applying seek time:', e);
+            console.error("Error applying seek time:", e);
           }
         }
       }
@@ -491,14 +887,15 @@ export class AudioService {
       return;
     }
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       this.audioCtx = new AudioCtx({
-        latencyHint: 'playback'
+        latencyHint: "playback",
       });
       this.resumeAudioContext();
       this.source = this.audioCtx.createMediaElementSource(this.audio);
-      
+
       // CRITICAL FIX: The audio element must pass unity gain (1.0) into Web Audio,
       // so volume is NOT multiplied twice (audio.volume * volumeNode.gain)!
       try {
@@ -509,27 +906,35 @@ export class AudioService {
       this.gainNode = this.audioCtx.createGain();
       const currentPreAmp = usePlayerStore.getState().eqPreAmp || 0;
       this.gainNode.gain.value = Math.pow(10, currentPreAmp / 20);
-      
+
       let lastNode: AudioNode = this.gainNode;
-      this.source.connect(lastNode);
-      
+      this.mix = this.audioCtx.createGain();
+      this.spareMix = this.audioCtx.createGain();
+      this.source.connect(this.mix).connect(lastNode);
+      this.audioCtx
+        .createMediaElementSource(this.standby)
+        .connect(this.spareMix)
+        .connect(lastNode);
+
       // Create 6 bands with musical Q for punchy, audible sound shaping
       this.eqBands = [];
-      const currentBands = usePlayerStore.getState().eqBands || [0, 0, 0, 0, 0, 0];
+      const currentBands = usePlayerStore.getState().eqBands || [
+        0, 0, 0, 0, 0, 0,
+      ];
       this.eqFrequencies.forEach((freq, index) => {
         const filter = this.audioCtx!.createBiquadFilter();
         if (index === 0) {
-          filter.type = 'lowshelf';
+          filter.type = "lowshelf";
         } else if (index === this.eqFrequencies.length - 1) {
-          filter.type = 'highshelf';
+          filter.type = "highshelf";
         } else {
-          filter.type = 'peaking';
+          filter.type = "peaking";
           filter.Q.value = 1.0; // Musical curve to eliminate dead gaps between bands
         }
-        
+
         filter.frequency.value = freq;
         filter.gain.value = currentBands[index] || 0;
-        
+
         lastNode.connect(filter);
         lastNode = filter;
         this.eqBands.push(filter);
@@ -546,21 +951,22 @@ export class AudioService {
       antiClipLimiter.threshold.value = -0.3; // Only acts on actual digital 0dBFS peaks
       antiClipLimiter.knee.value = 1.0;
       antiClipLimiter.ratio.value = 20.0;
-      antiClipLimiter.attack.value = 0.001;   // 1ms peak catch
-      antiClipLimiter.release.value = 0.04;   // 40ms fast transparent release
+      antiClipLimiter.attack.value = 0.001; // 1ms peak catch
+      antiClipLimiter.release.value = 0.04; // 40ms fast transparent release
 
-      this.setSpace=createSpace(this.audioCtx,lastNode,this.volumeNode);
+      this.setSpace = createSpace(this.audioCtx, lastNode, this.volumeNode);
       this.volumeNode.connect(antiClipLimiter);
       antiClipLimiter.connect(this.audioCtx.destination);
     } catch (e) {
       // Keep direct playback if the WebView lacks an effects node.
       if (this.source && this.audioCtx) {
+        this.mix = this.spareMix = undefined;
         this.source.disconnect();
         this.source.connect(this.audioCtx.destination);
         this.volumeNode = null;
         this.applyVolume(usePlayerStore.getState().volume);
       }
-      console.error('Equalizer initialization failed:', e);
+      console.error("Equalizer initialization failed:", e);
     }
   }
 
@@ -590,7 +996,11 @@ export class AudioService {
     }
     this.resumeAudioContext();
     if (this.eqBands[index]) {
-      this.eqBands[index].gain.setTargetAtTime(gainDb, this.audioCtx!.currentTime, .015);
+      this.eqBands[index].gain.setTargetAtTime(
+        gainDb,
+        this.audioCtx!.currentTime,
+        0.015,
+      );
     }
   }
 
@@ -606,6 +1016,9 @@ export class AudioService {
   }
 
   public stop() {
+    this.discardNext();
+    if(this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+    this.ownedUrl = undefined;
     this.currentLoadId++;
     try {
       this.audio.pause();
@@ -791,7 +1204,7 @@ export class AudioService {
     let hash = 0;
     for (let i = 0; i < path.length; i++) {
       const char = path.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
+      hash = (hash << 5) - hash + char;
       hash = hash & hash;
     }
     return Math.abs(hash).toString(16);
@@ -923,78 +1336,99 @@ export class AudioService {
   }
 
   // A cross-origin media element can play directly but feeds silence into Web Audio.
-  private async assignSource(path:string,loadId:number) {
-    const file=path.replace(/^local:/,'');
-    const remote=/^https?:/i.test(file);
-    const direct=/^(blob:|data:|asset:|https?:\/\/asset.localhost\/)/i.test(file);
-    let src=remote || direct ? file : convertFileSrc(file);
-    let owned:string|undefined;
+  private async mediaSource(path: string, loadId: number) {
+    const file = path.replace(/^local:/, "");
+    const remote = /^https?:/i.test(file);
+    const direct = /^(blob:|data:|asset:|https?:\/\/asset.localhost\/)/i.test(
+      file,
+    );
+    let src = remote || direct ? file : convertFileSrc(file);
+    let owned: string | undefined;
     if ((isMobile || path.startsWith("local:")) && !direct) {
       try {
-        const bytes=remote ? new Uint8Array(await invoke<number[]>('download_audio_temp',{url:file})) : await readFile(file);
-        if(loadId!==this.currentLoadId) return false;
-        owned=URL.createObjectURL(new Blob([bytes],{type:audioMime(bytes)}));
-        src=owned;
+        const bytes = remote
+          ? new Uint8Array(
+              await invoke<number[]>("download_audio_temp", { url: file }),
+            )
+          : await readFile(file);
+        if (loadId !== this.currentLoadId) return false;
+        owned = URL.createObjectURL(
+          new Blob([bytes], { type: audioMime(bytes) }),
+        );
+        src = owned;
       } catch {
         // Fall back to the original source if the file is outside the app's cache.
       }
     }
-    if(loadId!==this.currentLoadId) return false;
+    if (loadId !== this.currentLoadId) return false;
+    return { owned, src };
+  }
+
+  private async assignSource(path: string, loadId: number) {
+    const media = await this.mediaSource(path, loadId);
+    if (!media) return false;
+    const { owned, src } = media;
+    if (loadId !== this.currentLoadId) {
+      if (owned) URL.revokeObjectURL(owned);
+      return false;
+    }
     this.audio.crossOrigin = null;
-    this.audio.src=src;
-    if(isIOS) this.audio.load();
-    if(this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
-    this.assignedLoad=this.currentLoadId;
-    this.ownedUrl=owned;
+    this.audio.src = src;
+    if (isIOS) this.audio.load();
+    if (this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+    this.assignedLoad = this.currentLoadId;
+    this.ownedUrl = owned;
     return true;
   }
 
-  private async _loadTrack(track: Track, play: boolean, isResume: boolean = false) {
+  private async _loadTrack(
+    track: Track,
+    play: boolean,
+    isResume: boolean = false,
+  ) {
+    this.discardNext();
     // Increment load generation ID for concurrency/race condition protection
     const loadId = ++this.currentLoadId;
-    this.failedLoad=false;
-    this.invalidSource=false;
-    this.isFallingBack=false;
+    this.failedLoad = false;
+    this.invalidSource = false;
+    this.isFallingBack = false;
     this.isLoadingTrack = true;
 
     // Stop old audio without destroying the native media session pipeline on iOS!
     this.audio.pause();
     this.audio.currentTime = 0;
     if (!isIOS) {
-      this.audio.removeAttribute('src');
+      this.audio.removeAttribute("src");
       this.audio.load();
     }
 
     // Start the media element inside the gesture, before asynchronous native IO on iOS.
     if (isIOS && play && !this.audio.getAttribute("src")) {
-      this.audio.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA";
-      void this.audio.play().catch(()=>{});
+      this.audio.src =
+        "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA";
+      void this.audio.play().catch(() => {});
     }
-    const yaId = /^ya_(\d+)/.exec(track.id)?.[1];
-    if(yaId && !/^(yandex:|https?:|data:)/.test(track.filePath || "") && (!track.filePath?.startsWith("blob:") || track.album==="Yandex Music"))
-      track={...track,filePath:"yandex:"+yaId};
-    let isYandex = track.filePath.startsWith('yandex:');
-    let trackId = '';
-    
-    if (isYandex) {
-      trackId = track.filePath.substring(7).split(':')[0];
-    } else if (track.album === 'Yandex Music' && track.filePath.startsWith('blob:')) {
-      isYandex = true;
-      trackId = track.id.startsWith('ya_') ? track.id.substring(3) : track.id;
-    }
+    const trackId = this.yandexId(track) || "";
+    const isYandex = !!trackId;
 
     // Check if track is already cached locally (for offline playback or deleted local file)
     let cachedLocalPath = track.cachedFilePath;
     if (isYandex) {
       // iOS container paths change after an update. Resolve the file in the current sandbox.
-      cachedLocalPath = await invoke<string>("get_cached_track_path", {trackId:track.id,duration:track.duration}).catch(()=>undefined);
+      cachedLocalPath = await invoke<string>("get_cached_track_path", {
+        trackId: track.id,
+        duration: track.duration,
+      }).catch(() => undefined);
     } else if (!cachedLocalPath) {
       const cacheInfo = useCacheStore.getState().cachedTracks[track.id];
       if (cacheInfo?.cachedPath) {
         cachedLocalPath = cacheInfo.cachedPath;
       } else {
         try {
-          const diskPath = await invoke<string | null>('get_cached_track_path', { trackId: track.id });
+          const diskPath = await invoke<string | null>(
+            "get_cached_track_path",
+            { trackId: track.id },
+          );
           if (diskPath) {
             cachedLocalPath = diskPath;
           }
@@ -1004,25 +1438,43 @@ export class AudioService {
 
     if (loadId !== this.currentLoadId) return;
     if (cachedLocalPath) {
-      this.audio.removeAttribute('crossorigin');
+      this.audio.removeAttribute("crossorigin");
       this.audio.crossOrigin = null;
-      if (!await this.assignSource(isYandex ? "local:"+cachedLocalPath : cachedLocalPath,loadId)) return;
+      if (
+        !(await this.assignSource(
+          isYandex ? "local:" + cachedLocalPath : cachedLocalPath,
+          loadId,
+        ))
+      )
+        return;
     } else if (isYandex) {
       try {
-        const yaToken = localStorage.getItem('yandex_access_token');
+        const yaToken = localStorage.getItem("yandex_access_token");
         let audioUrl: string | null = null;
         let denial: string | undefined;
 
         if (yaToken) {
           try {
-            audioUrl = await resolveStream('get_yandex_stream', {
-              trackId, token: yaToken, duration:track.duration
-            });
+            audioUrl = await this.yandexStream(
+              trackId,
+              yaToken,
+              track.duration,
+            );
           } catch (yaErr: unknown) {
-            const reason = yaErr instanceof Error ? yaErr.message : String(yaErr);
-            if (["auth_required","rate_limit"].includes(reason)) throw yaErr;
-            if (["both_denied","file_info_denied","download_denied"].includes(reason)) denial = reason;
-            if (loadId === this.currentLoadId && String(yaErr).includes('wrong_audio')) this.invalidSource=true;
+            const reason =
+              yaErr instanceof Error ? yaErr.message : String(yaErr);
+            if (["auth_required", "rate_limit"].includes(reason)) throw yaErr;
+            if (
+              ["both_denied", "file_info_denied", "download_denied"].includes(
+                reason,
+              )
+            )
+              denial = reason;
+            if (
+              loadId === this.currentLoadId &&
+              String(yaErr).includes("wrong_audio")
+            )
+              this.invalidSource = true;
           }
         }
 
@@ -1030,10 +1482,19 @@ export class AudioService {
         if (loadId !== this.currentLoadId) return;
         if (!audioUrl) {
           const query = `${track.artist} - ${track.title}`;
-          const cleanTrackId = (track.id || `${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-          this.fallbackFor=loadId;
+          const cleanTrackId = (track.id || `${Date.now()}`).replace(
+            /[^a-zA-Z0-9_-]/g,
+            "_",
+          );
+          this.fallbackFor = loadId;
           try {
-            audioUrl = await resolveStream('get_full_audio_stream', { query, trackId: cleanTrackId, artist:track.artist, title:track.title, duration:track.duration });
+            audioUrl = await resolveStream("get_full_audio_stream", {
+              query,
+              trackId: cleanTrackId,
+              artist: track.artist,
+              title: track.title,
+              duration: track.duration,
+            });
           } catch (error) {
             throw denial ?? error;
           }
@@ -1045,27 +1506,33 @@ export class AudioService {
         }
 
         // Verify current track in store is still this track
-        const currentStoreTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];
+        const currentStoreTrack =
+          usePlayerStore.getState().queue[
+            usePlayerStore.getState().currentTrackIndex
+          ];
         if (!currentStoreTrack || currentStoreTrack.id !== track.id) {
           return;
         }
-        
-        this.audio.removeAttribute('crossorigin');
+
+        this.audio.removeAttribute("crossorigin");
         this.audio.crossOrigin = null;
-        if (!await this.assignSource(audioUrl,loadId)) return;
+        if (!(await this.assignSource(audioUrl, loadId))) return;
       } catch (err) {
         if (loadId === this.currentLoadId) {
-          this.playbackFailed(loadId,err);
+          this.playbackFailed(loadId, err);
         }
         return;
       }
     } else {
-      if (!await this.assignSource(track.filePath,loadId)) return;
+      if (!(await this.assignSource(track.filePath, loadId))) return;
     }
 
     // Final check before playback
     if (loadId !== this.currentLoadId) return;
-    const currentStoreTrack = usePlayerStore.getState().queue[usePlayerStore.getState().currentTrackIndex];
+    const currentStoreTrack =
+      usePlayerStore.getState().queue[
+        usePlayerStore.getState().currentTrackIndex
+      ];
     if (!currentStoreTrack || currentStoreTrack.id !== track.id) {
       return;
     }
@@ -1078,13 +1545,12 @@ export class AudioService {
         if (loadId === this.currentLoadId) {
           this.audio.currentTime = progress;
         }
-        this.audio.removeEventListener('loadedmetadata', onCanPlay);
       };
-      this.audio.addEventListener('loadedmetadata', onCanPlay);
+      this.audio.addEventListener("loadedmetadata", onCanPlay, { once: true });
     } else {
       this.audio.currentTime = 0;
     }
-    
+
     const shouldPlay = usePlayerStore.getState().isPlaying;
     if (shouldPlay && loadId === this.currentLoadId) this.startSource(loadId);
     this.updateMediaSession(track, shouldPlay);

@@ -3,7 +3,7 @@ export function mergeAccount(base: CloudUser, data: Record<string, any>) {
   const result = { ...base };
   for (const k of [
     "banner",
-    "bgUrl",
+
     "nicknameFont",
     "nicknameEffect",
     "profileColor",
@@ -18,6 +18,9 @@ export function mergeAccount(base: CloudUser, data: Record<string, any>) {
     "pinnedTrackCover",
   ] as const)
     if (typeof data[k] === "string") Object.assign(result, { [k]: data[k] });
+  const bg = data.bgUrl || data.bg_url;
+  if (typeof bg === "string" && /^(https?:\/\/|data:(image|video)\/|\/api\/files\/)/i.test(bg.trim()))
+    result.bgUrl = bg.trim();
   if ("decor" in data) result.decor = data.decor || {};
   if (
     typeof data.avatar === "string" &&

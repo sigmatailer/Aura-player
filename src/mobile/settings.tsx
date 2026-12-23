@@ -1,3 +1,4 @@
+import { CirclePlay } from "lucide-react";
 import { ProfileMedia } from "../components/ProfileMedia";
 import {
   AvatarFrame,
@@ -216,6 +217,7 @@ export function Settings() {
       <p>Приложение</p>
       {list([
         ["Вид", Palette],
+        ["Плеер", CirclePlay],
         ["Кастомизация", Paintbrush],
         ["Кэш", Database],
       ])}

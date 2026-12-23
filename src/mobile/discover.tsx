@@ -50,13 +50,18 @@ export function Dots({ seed = 0 }: { seed?: number }) {
       ctx = c.getContext("2d")!;
     let frame = 0,
       visible = true;
+    let w=0,h=0,color="";
+    const measure=()=>{
+      w=c.clientWidth;
+      h=c.clientHeight;
+      color=getComputedStyle(c).color;
+    };
+    measure();
     const draw = (ms: number) => {
       if (!visible) return;
       if (!seed && motion) frame = requestAnimationFrame(draw);
 
-      const w = c.clientWidth,
-        h = c.clientHeight,
-        d = Math.min(devicePixelRatio, 1.5),
+      const d = Math.min(devicePixelRatio, 1.5),
         gap = seed ? 4 : 5.6;
       if (!w || !h) return;
       if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) {
@@ -65,7 +70,7 @@ export function Dots({ seed = 0 }: { seed?: number }) {
       }
       ctx.setTransform(d, 0, 0, d, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = getComputedStyle(c).color;
+      ctx.fillStyle = color;
       const t = seed ? seed * 2 : ms / 1850;
       ctx.beginPath();
       for (let j = 0; j < h / gap; j++) {
@@ -96,6 +101,8 @@ export function Dots({ seed = 0 }: { seed?: number }) {
       }
       ctx.fill();
     };
+    const theme=new MutationObserver(measure);
+    theme.observe(document.documentElement,{attributes:true,attributeFilter:["style","class"]});
     const obs = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting;
       cancelAnimationFrame(frame);
@@ -104,11 +111,13 @@ export function Dots({ seed = 0 }: { seed?: number }) {
     });
     obs.observe(c);
     const resize = new ResizeObserver(() => {
+      measure();
       cancelAnimationFrame(frame);
       draw(performance.now());
     });
     resize.observe(c);
     return () => {
+      theme.disconnect();
       obs.disconnect();
       resize.disconnect();
       cancelAnimationFrame(frame);
@@ -315,7 +324,7 @@ export function Find() {
   function remember(v = q) {
     if (v.trim()) {
       change({
-        recent: [v.trim(), ...recent.filter((x) => x !== v.trim())].slice(
+        recent: [v.trim(), ...recent.filter((x) => x.toLowerCase() !== v.trim().toLowerCase())].slice(
           0,
           20,
         ),
@@ -370,13 +379,7 @@ export function Find() {
     ],
   ];
   const all = cat === "Всё";
-  const suggestions = Array.from(
-    new Set<string>([
-      ...recent.filter(matches),
-      ...tracks.slice(0, 2).map((t) => t.title),
-      ...sections[0][1].slice(0, 2).map((g) => g.name),
-    ]),
-  ).filter((x) => x !== q);
+  const suggestions = recent.filter((x) => matches(x) && x !== q);
   return (
     <>
       <div className="sticky" onFocus={() => focusOn(true)}>
@@ -398,15 +401,15 @@ export function Find() {
       </div>
       {!q.trim() ? (
         <>
-          <div className="bar">
+          <div className="query-title">
             <small className="grow">Недавнее</small>
             <button onClick={() => change({ recent: [] })}>Очистить</button>
           </div>
           {recent.map((x) => (
-            <div className="row" key={x}>
+            <div className="query-row" key={x}>
               <button className="grow" onClick={() => remember(x)}>
                 <History />
-                {x}
+                <span>{x}</span>
               </button>
               <button
                 aria-label="Удалить запрос"

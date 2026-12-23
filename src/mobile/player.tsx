@@ -1,3 +1,4 @@
+import { PlayerOptions, SeekArt } from "./PlayerSettings";
 import { useDismiss } from "./useDismiss";
 import { PinButton } from "./social";
 import { audioService } from "../services/AudioService";
@@ -404,12 +405,33 @@ function ArtistPhoto({ t }: { t: Track }) {
   }, [t.artist, t.artistImage]);
   return <Art round url={src} icon={t.artist[0]} />;
 }
+function LiveProgress({style,progress,duration,playing}:{style:string;progress:number;duration:number;playing:boolean}) {
+  const motion = prefs(s=>s.motion);
+  const covered = ui(s=>!!s.sheet);
+  const [position,update] = useState<number>();
+  useEffect(()=>{
+    if(!playing || !motion || covered) return;
+    let frame=0, last=0;
+    function tick(now:number) {
+      if(now-last>=1000/60-.5){
+        last=Math.max(last+1000/60,now-8);
+        update(audioService.lyricTime);
+      }
+      frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+    return ()=>cancelAnimationFrame(frame);
+  },[playing,motion,covered]);
+  const current=playing && motion && position!==undefined && Math.abs(position-progress)<1 ? position : progress;
+  return <SeekArt style={style} progress={current/(duration||1)} playing={playing && motion && !covered}/>;
+}
+
 export function Full({ t }: { t: Track }) {
   const p = player(),
     l = library(),
     ctx = p.playbackContext,
     lyrics = ui((s) => s.lyrics),
-    { fallback } = prefs(),
+    { fallback, playShape, seekStyle } = prefs(),
     slots = useSlots();
   const timer = useRef(0),
     held = useRef(false);
@@ -475,24 +497,19 @@ export function Full({ t }: { t: Track }) {
             </button>
           </div>
           <div>
-            <input
-              className="seek"
-              aria-label="Позиция"
-              type="range"
-              min="0"
-              max={t.duration || 1}
-              step=".1"
-              value={p.progress}
-              style={{
-                ["--played" as string]:
-                  Math.min(100, (p.progress / (t.duration || 1)) * 100) + "%",
-                backgroundImage:
-                  slots["Ползунок"] && (!fallback["Ползунок"] || !art(t))
-                    ? 'url("' + slots["Ползунок"] + '")'
-                    : undefined,
-              }}
-              onChange={(e) => p.setProgress(+e.target.value)}
-            />
+            <div className="seek custom-seek">
+              <LiveProgress key={t.id} style={seekStyle} duration={t.duration} progress={p.progress} playing={p.isPlaying} />
+              <input
+                aria-label="Позиция"
+                type="range"
+                min="0"
+                max={t.duration || 1}
+                step=".1"
+                value={p.progress}
+                onChange={(e) => p.setProgress(+e.target.value)}
+              />
+              {slots["Ползунок"] && (!fallback["Ползунок"] || !art(t)) && <img className="seek-skin" src={slots["Ползунок"]} alt="" />}
+            </div>
             <div className="bar">
               <small className="grow">{time(p.progress)}</small>
               <button
@@ -512,7 +529,7 @@ export function Full({ t }: { t: Track }) {
               <small className="grow">{time(t.duration)}</small>
             </div>
           </div>
-          <div className="transport pill">
+          <div className="transport pill" data-shape={playShape}>
             <button
               aria-label="Повтор"
               className={p.repeatMode === "off" ? "muted" : ""}
@@ -725,7 +742,7 @@ export function Sheets() {
   const { sheet, target, shareText } = ui(),
     queue = player((s) => s.queue),
     i = player((s) => s.currentTrackIndex),
-    dismiss = useDismiss(back);
+    dismiss = useDismiss(back, undefined, sheet);
   if (
     !sheet ||
     sheet === "Список друзей" ||
@@ -762,6 +779,7 @@ export function Sheets() {
         {sheet === "Добавить" && target && <Add t={target} />}
         {sheet === "Создать" && <Create />}
         {sheet === "Звук" && <Sound />}
+        {(sheet === "Ползунок" || sheet === "Кнопка воспроизведения") && <PlayerOptions kind={sheet} />}
         {(sheet === "Текст" || sheet === "Стиль") && <LyricConfig />}
         {sheet === "Поделиться" && (
           <textarea

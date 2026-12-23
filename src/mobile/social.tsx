@@ -332,6 +332,16 @@ async function playPin(u: CloudUser) {
   set({ full: true });
 }
 
+function ProfileBackdrop({user}:{user:CloudUser}) {
+  const [attempt,retry] = useState(0);
+  const bg = user.bgUrl?.trim();
+  useEffect(()=>retry(0),[bg,user.banner]);
+  const sources = [bg, bg?.replace("i.pinimg.com/originals/","i.pinimg.com/736x/"),user.banner];
+  const options = [...new Set(sources.filter(Boolean))];
+  const url = options[attempt];
+  return url ? <ProfileMedia key={url} className="person-bg" src={url} onError={()=>retry(attempt+1)}/> : null;
+}
+
 export function Person({ id }: { id: string }) {
   const me = auth((s) => s.user),
     self = id === me?.id,
@@ -347,7 +357,7 @@ export function Person({ id }: { id: string }) {
     [stats, calc] = useState<typeof own>(),
     [revision, reload] = useState(0);
   const sheet = ui((s) => s.sheet);
-  const dismiss = useDismiss(back);
+  const dismiss = useDismiss(back, undefined, sheet);
   useEffect(() => {
     let live = true;
     const refresh = () => {
@@ -355,7 +365,7 @@ export function Person({ id }: { id: string }) {
       getPerson(id)
         .then((user) => {
           if (live) {
-            show(user);
+            show(prev=>prev?.id===user.id && !user.bgUrl && prev.bgUrl ? {...user,bgUrl:prev.bgUrl} : user);
             fail(false);
           }
         })
@@ -415,7 +425,7 @@ export function Person({ id }: { id: string }) {
     );
   return (
     <div className="social person">
-      {u.bgUrl && <ProfileMedia className="person-bg" src={u.bgUrl} />}
+      <ProfileBackdrop key={u.id} user={u} />
       <div className="person-hero">
         {u.banner && <ProfileMedia src={u.banner} className="person-cover" />}
         <BannerDecor decor={u.decor?.banner} />

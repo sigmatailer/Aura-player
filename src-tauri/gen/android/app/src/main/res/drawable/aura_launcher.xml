@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/aura_halo"/>
+    <item android:drawable="@drawable/aura_mark"/>
+</layer-list>
