@@ -1,3 +1,4 @@
+import { useSwipeBack } from "./mobile/useSwipeBack";
 import { PlayerSettings } from "./mobile/PlayerSettings";
 import { Friends, FindPeople, Person } from "./mobile/social";
 import { memo, useState } from "react";
@@ -79,6 +80,7 @@ export default function App() {
   const previous = useRef(0),
     main = useRef<HTMLElement>(null),
     positions = useRef<number[]>([]);
+  useSwipeBack(main,stack,!!(full || sheet || editing));
   useLayoutEffect(() => {
     const node = main.current!;
     node.scrollTop = positions.current[depth] || 0;

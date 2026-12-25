@@ -1,4 +1,4 @@
-import { PlayerOptions, SeekArt } from "./PlayerSettings";
+import { PlayerOptions, SeekArt, shapeName } from "./PlayerSettings";
 import { useDismiss } from "./useDismiss";
 import { PinButton } from "./social";
 import { audioService } from "../services/AudioService";
@@ -23,7 +23,7 @@ import {
   Check,
   AudioLines,
 } from "lucide-react";
-import { Sound } from "./Sound";
+import { Sound, NewPreset } from "./Sound";
 import {
   api,
   search,
@@ -357,12 +357,9 @@ export function Mini({ t }: { t: Track }) {
   const pos = player((s) => s.progress);
   return (
     <div className="mini pill">
-      <div
-        className="fill"
-        style={{
-          transform: "scaleX(" + Math.min(1, pos / (t.duration || 1)) + ")",
-        }}
-      />
+      <div className="mini-meter">
+        <div className="fill" style={{transform: "scaleX(" + Math.min(1, pos / (audioService.mediaDuration || t.duration || 1)) + ")"}} />
+      </div>
       <button className="grow track" onClick={() => set({ full: true })}>
         <Art round url={art(t)} />
         <span className="grow cut">
@@ -411,12 +408,9 @@ function LiveProgress({style,progress,duration,playing}:{style:string;progress:n
   const [position,update] = useState<number>();
   useEffect(()=>{
     if(!playing || !motion || covered) return;
-    let frame=0, last=0;
-    function tick(now:number) {
-      if(now-last>=1000/60-.5){
-        last=Math.max(last+1000/60,now-8);
-        update(audioService.lyricTime);
-      }
+    let frame=0;
+    function tick() {
+      update(audioService.lyricTime);
       frame=requestAnimationFrame(tick);
     }
     frame=requestAnimationFrame(tick);
@@ -498,12 +492,12 @@ export function Full({ t }: { t: Track }) {
           </div>
           <div>
             <div className="seek custom-seek">
-              <LiveProgress key={t.id} style={seekStyle} duration={t.duration} progress={p.progress} playing={p.isPlaying} />
+              <LiveProgress key={t.id} style={seekStyle} duration={audioService.mediaDuration || t.duration} progress={p.progress} playing={p.isPlaying} />
               <input
                 aria-label="Позиция"
                 type="range"
                 min="0"
-                max={t.duration || 1}
+                max={audioService.mediaDuration || t.duration || 1}
                 step=".1"
                 value={p.progress}
                 onChange={(e) => p.setProgress(+e.target.value)}
@@ -529,7 +523,7 @@ export function Full({ t }: { t: Track }) {
               <small className="grow">{time(t.duration)}</small>
             </div>
           </div>
-          <div className="transport pill" data-shape={playShape}>
+          <div className="transport pill" data-shape={shapeName(playShape)}>
             <button
               aria-label="Повтор"
               className={p.repeatMode === "off" ? "muted" : ""}
@@ -537,7 +531,7 @@ export function Full({ t }: { t: Track }) {
             >
               {p.repeatMode === "one" ? <Repeat1 /> : <Repeat />}
             </button>
-            <button aria-label="Предыдущий" onClick={p.prevTrack}>
+            <button aria-label="Предыдущий" onClick={()=>p.prevTrack()}>
               <SkipBack fill="currentColor" />
             </button>
             <Toggle big />
@@ -779,6 +773,7 @@ export function Sheets() {
         {sheet === "Добавить" && target && <Add t={target} />}
         {sheet === "Создать" && <Create />}
         {sheet === "Звук" && <Sound />}
+        {sheet === "Новый пресет" && <NewPreset />}
         {(sheet === "Ползунок" || sheet === "Кнопка воспроизведения") && <PlayerOptions kind={sheet} />}
         {(sheet === "Текст" || sheet === "Стиль") && <LyricConfig />}
         {sheet === "Поделиться" && (

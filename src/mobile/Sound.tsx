@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Bookmark, MoonStar, Zap, Plus, ChevronLeft } from "lucide-react";
+import {
+  Bookmark,
+  MoonStar,
+  Zap,
+  Plus,
+  ChevronLeft,
+  Check,
+  Trash2,
+} from "lucide-react";
 import { back, player, toast, set } from "./core";
 import "./sound.css";
 
@@ -25,24 +33,146 @@ function readSaved(): Saved[] {
   }
 }
 
+function Bands({
+  bands,
+  onChange,
+}: {
+  bands: number[];
+  onChange: (i: number, v: number) => void;
+}) {
+  return (
+    <div className="bands">
+      {labels.map((label, i) => (
+        <label key={label}>
+          {bands[i]}
+          <span className="band">
+            <i style={{ height: ((bands[i] + 12) / 24) * 100 + "%" }} />
+            <input
+              aria-label={label + " Гц"}
+              type="range"
+              min="-12"
+              max="12"
+              value={bands[i]}
+              onChange={(e) => onChange(i, +e.target.value)}
+            />
+          </span>
+          <small>{label}</small>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function storePresets(items: Saved[]) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(items));
+    return true;
+  } catch {
+    toast("Не удалось сохранить пресеты");
+    return false;
+  }
+}
+
+function apply(item: Saved) {
+  player.setState({
+    sound: item.sound,
+    eqBands: item.bands,
+    eqPreset: item.name,
+    eqPreAmp: 0,
+  });
+}
+
+export function NewPreset() {
+  const [bands, adjust] = useState(() => player.getState().eqBands);
+  const [text, type] = useState("");
+  const saved = readSaved();
+  const code = text.trim().toUpperCase().startsWith("AURA:");
+  let index = saved.length + 1;
+  while (saved.some((item) => item.name === "Мой звук " + index)) index++;
+  const name = code ? "Мой звук " + index : text.trim();
+  const duplicate = [
+    ...Object.keys(presets),
+    ...saved.map((x) => x.name),
+    "flat",
+    "custom",
+  ].some((x) => x.toLowerCase() === name.toLowerCase());
+  const valid =
+    !code ||
+    /^AURA:(-?(?:[0-9]|1[0-2]),){5}-?(?:[0-9]|1[0-2])$/i.test(text.trim());
+  function create() {
+    if (!name || duplicate || !valid) return;
+    const item = {
+      name,
+      bands: code ? text.trim().slice(5).split(",").map(Number) : bands,
+      sound: player.getState().sound,
+    };
+    if (storePresets([...saved, item])) {
+      apply(item);
+      back();
+    }
+  }
+  return (
+    <form
+      className="sound new-preset"
+      onSubmit={(e) => {
+        e.preventDefault();
+        create();
+      }}
+    >
+      <Bands
+        bands={bands}
+        onChange={(i, v) => adjust(bands.map((x, j) => (j === i ? v : x)))}
+      />
+      <input
+        autoFocus
+        className="preset-name"
+        placeholder="Название или код пресета"
+        maxLength={40}
+        value={text}
+        onChange={(e) => type(e.target.value)}
+      />
+      {duplicate && <small>Такое название уже занято</small>}
+      {!valid && <small>Формат кода AURA:0,0,0,0,0,0</small>}
+      <button
+        type="submit"
+        className="wide primary"
+        disabled={!name || duplicate || !valid}
+      >
+        <Check />
+        Создать
+      </button>
+    </form>
+  );
+}
+
 export function Sound() {
-  const sound = player((s) => s.sound),
+  const active = player((s) => s.eqPreset),
+    sound = player((s) => s.sound),
     bands = player((s) => s.eqBands),
     volume = player((s) => s.volume);
   const [saved, save] = useState(readSaved),
     [custom, show] = useState(false);
   const update = (patch: Partial<typeof sound>) =>
     player.setState({ sound: { ...sound, ...patch } });
-  function remember() {
-    const name = "Мой звук " + (saved.length + 1);
-    const next = [...saved, { name, bands, sound }];
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
+  const selected = saved.find((x) => x.name === active);
+  function remove() {
+    const next = saved.filter((x) => x.name !== active);
+    if (storePresets(next)) {
       save(next);
-      back();
-      toast("Сохранено в пресетах · " + name);
-    } catch {
-      toast("Не удалось сохранить пресет");
+      player.getState().setEqPreset("Нейтральный", presets.Нейтральный, 0);
+    }
+  }
+  function remember() {
+    if (!selected) {
+      set({ sheet: "Новый пресет" });
+      return;
+    }
+    const next = saved.map((x) =>
+      x === selected ? { ...x, bands, sound } : x,
+    );
+    if (storePresets(next)) {
+      save(next);
+      toast("Пресет сохранён");
     }
   }
   return (
@@ -91,9 +221,19 @@ export function Sound() {
         <>
           <h3>
             Эквалайзер
-            <button aria-label="Сохранить пресет" onClick={remember}>
-              <Plus />
-            </button>
+            <span className="preset-actions">
+              {selected && (
+                <button aria-label="Удалить пресет" onClick={remove}>
+                  <Trash2 />
+                </button>
+              )}
+              <button
+                aria-label="Создать пресет"
+                onClick={() => set({ sheet: "Новый пресет" })}
+              >
+                <Plus />
+              </button>
+            </span>
           </h3>
           <div className="sound-row presets">
             {saved
@@ -102,14 +242,8 @@ export function Sound() {
               .map((item) => (
                 <button
                   key={item.name}
-                  onClick={() =>
-                    player.setState({
-                      sound: item.sound,
-                      eqBands: item.bands,
-                      eqPreset: item.name,
-                      eqPreAmp: 0,
-                    })
-                  }
+                  aria-pressed={active === item.name}
+                  onClick={() => apply(item)}
                 >
                   {item.name}
                 </button>
@@ -117,34 +251,26 @@ export function Sound() {
             {Object.entries(presets).map(([name, values]) => (
               <button
                 key={name}
-                aria-pressed={values.every((v, i) => bands[i] === v)}
+                aria-pressed={
+                  active === name ||
+                  (active === "flat" && name === "Нейтральный")
+                }
                 onClick={() => player.getState().setEqPreset(name, values, 0)}
               >
                 {name}
               </button>
             ))}
           </div>
-          <div className="bands">
-            {labels.map((label, i) => (
-              <label key={label}>
-                {bands[i]}
-                <span className="band">
-                  <i style={{ height: ((bands[i] + 12) / 24) * 100 + "%" }} />
-                  <input
-                    aria-label={label + " Гц"}
-                    type="range"
-                    min="-12"
-                    max="12"
-                    value={bands[i]}
-                    onChange={(e) =>
-                      player.getState().setEqBand(i, +e.target.value)
-                    }
-                  />
-                </span>
-                <small>{label}</small>
-              </label>
-            ))}
-          </div>
+          <Bands
+            bands={bands}
+            onChange={(i, v) =>
+              selected
+                ? player.setState({
+                    eqBands: bands.map((b, j) => (j === i ? v : b)),
+                  })
+                : player.getState().setEqBand(i, v)
+            }
+          />
         </>
       )}
       <h3>Пространство</h3>

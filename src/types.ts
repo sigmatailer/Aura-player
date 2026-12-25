@@ -67,7 +67,7 @@ export interface PlayerState {
   setIsPlaying: (isPlaying: boolean) => void;
   togglePlayPause: () => void;
   nextTrack: (isNaturalEnd?: boolean) => void;
-  prevTrack: () => void;
+  prevTrack: (forceSkip?: boolean) => void;
   setVolume: (volume: number) => void;
   setProgress: (progress: number) => void;
   setCustomCover: (trackId: string, customCoverPath: string) => void;

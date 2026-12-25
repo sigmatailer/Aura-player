@@ -27,6 +27,14 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (android.os.Build.VERSION.SDK_INT >= 23) {
+      val screen = windowManager.defaultDisplay
+      val current = screen.mode
+      val hz = screen.supportedModes.filter {
+        it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+      }.maxOfOrNull { it.refreshRate }
+      if (hz != null) window.attributes = window.attributes.apply { preferredRefreshRate = hz }
+    }
     instanceRef = WeakReference(this)
   }
 

@@ -1687,3 +1687,21 @@ footer.compact .add {
     margin-top: 5px;
   }
 }
+
+.mini-meter {
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  z-index:-1;
+  transition:inset var(--slide);
+}
+footer.compact .mini-meter { inset:0 var(--inset) }
+.mini-meter .fill {
+  z-index:0;
+  background:linear-gradient(90deg,#ffffff22,#ffffff29),color-mix(in srgb,var(--art-tone,#999) 33%,transparent);
+  border-right:1px solid #fff5;
+}
+
+main.back-preview { position:fixed;inset:0;overflow:hidden;pointer-events:none; }
+main.back-drag {position:relative;background:var(--bg);will-change:transform;box-shadow:-8px 0 32px #0005}
+main:is(.back-preview,.back-restored) .screen {animation:none}

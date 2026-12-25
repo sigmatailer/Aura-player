@@ -141,8 +141,8 @@
   color: black;
 }
 .player-choices .shape-demo {
-  width: 36px;
-  height: 36px;
+  width: 29px;
+  height: 29px;
 }
 .player-choices .shape-demo svg {
   width: 17px;
@@ -152,17 +152,34 @@
 .transport[data-shape] .big {
   transition: border-radius 0.2s ease;
 }
-[data-shape="Скруглённый квадрат"] :is(.shape-demo, .circle.big) {
-  border-radius: 30%;
-}
+
 [data-shape="Квадрат"] :is(.shape-demo, .circle.big) {
-  border-radius: 12%;
+  border-radius: 25%;
 }
-[data-shape="Капсула"] :is(.shape-demo, .circle.big) {
-  border-radius: 999px;
-  aspect-ratio: 1.32;
-  width: auto;
-  padding-inline: 10px;
+[data-shape="Чистый"] .shape-demo,
+.transport[data-shape="Чистый"] .primary.big {
+  background: transparent;
+  color: white;
+  box-shadow: none;
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+}
+.transport[data-shape="Чистый"] .big svg {
+  width: 32px;
+  height: 32px;
+}
+.player-choices [data-shape="Чистый"] svg {
+  width: 21px;
+  height: 21px;
+}
+.custom-seek .seek-art {
+  position: relative;
+  z-index: 1;
+}
+.full .seek.custom-seek {
+  margin-inline: -0.9vw;
+  width: calc(100% + 1.8vw);
+  min-height: 40px;
 }
 .seek.custom-seek {
   background: none;
@@ -205,5 +222,18 @@
 @keyframes live-wave {
   to {
     transform: translateX(-32px);
+  }
+}
+
+.full .transport.pill {margin-inline:-.9vw}
+.transport button[aria-label="Следующий"] svg,.transport button[aria-label="Предыдущий"] svg{width:26px;height:26px}
+
+@media (min-height: 700px) {
+  .full .now h2.cut {
+    display:-webkit-box;
+    -webkit-line-clamp:2;
+    -webkit-box-orient:vertical;
+    white-space:normal;
+    overflow-wrap:anywhere;
   }
 }

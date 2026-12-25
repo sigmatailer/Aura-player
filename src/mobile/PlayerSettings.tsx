@@ -14,7 +14,10 @@ const styles = [
   "Волновой",
   "Живая волна",
 ];
-const shapes = ["Круг", "Скруглённый квадрат", "Квадрат", "Капсула"];
+const shapes = ["Круг", "Квадрат", "Чистый"];
+export function shapeName(s: string) {
+  return s === "Скруглённый квадрат" ? "Квадрат" : s === "Капсула" ? "Круг" : s;
+}
 const sine = "M0 16" + " q8 -6 16 0 t16 0".repeat(12);
 const bars = Array.from({ length: 44 }, (_, i) => {
   const x = 2 + (i * 316) / 43,
@@ -47,7 +50,7 @@ export function SeekArt({
       aria-hidden="true"
       fill="none"
       stroke="currentColor"
-      strokeWidth={thin ? 1.6 : 3}
+      style={{ strokeWidth: thin ? 1.8 : 3.6 }}
       strokeLinecap="round"
     >
       {ticks ? (
@@ -87,7 +90,11 @@ export function SeekArt({
           <path opacity=".17" d="M0 16Q57 0 83 11T140 16Z" />
         </g>
       )}
-      {bar && <path d={"M" + Math.max(2, Math.min(x, 318)) + " 7v18"} />}
+      {bar && (
+        <path
+          d={"M" + Math.max(2, Math.min(x, 318)) + (live ? " 8v16" : " 4v24")}
+        />
+      )}
       {(thin || style === "Переливы") && (
         <circle
           cx={x}
@@ -103,7 +110,7 @@ export function SeekArt({
 
 function Shape({ value }: { value: string }) {
   return (
-    <span data-shape={value}>
+    <span data-shape={shapeName(value)}>
       <span className="shape-demo">
         <Play fill="currentColor" size={12} />
       </span>
@@ -153,7 +160,7 @@ export function PlayerSettings() {
 
 export function PlayerOptions({ kind }: { kind: string }) {
   const seek = kind === "Ползунок",
-    selected = prefs((s) => (seek ? s.seekStyle : s.playShape));
+    selected = prefs((s) => (seek ? s.seekStyle : shapeName(s.playShape)));
   return (
     <div className="player-choices">
       {(seek ? styles : shapes).map((value) => (

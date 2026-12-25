@@ -316,9 +316,9 @@ export const usePlayerStore = create<PlayerState>()(
         return update;
       }),
 
-      prevTrack: () => set((state) => {
+      prevTrack: (forceSkip = false) => set((state) => {
         if (state.queue.length === 0) return state;
-        if (state.progress > 3) {
+        if (!forceSkip && state.progress > 3) {
           return { progress: 0 };
         }
         

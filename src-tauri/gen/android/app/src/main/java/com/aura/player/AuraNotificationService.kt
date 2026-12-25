@@ -85,10 +85,10 @@ class AuraNotificationService : Service() {
         mediaSession = MediaSession(this, "AuraMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
-                    MainActivity.dispatchMediaAction("play_pause")
+                    MainActivity.dispatchMediaAction("play")
                 }
                 override fun onPause() {
-                    MainActivity.dispatchMediaAction("play_pause")
+                    MainActivity.dispatchMediaAction("pause")
                 }
                 override fun onSkipToNext() {
                     MainActivity.dispatchMediaAction("next")

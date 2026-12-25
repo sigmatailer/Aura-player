@@ -195,7 +195,9 @@ export function Toggle({ big = false }: { big?: boolean }) {
       className={big ? "primary circle big" : ""}
       onClick={() => player.getState().togglePlayPause()}
     >
-      <I fill="currentColor" />
+      {big ? <svg viewBox="0 0 32 32" fill="currentColor" stroke="none" aria-hidden="true">
+        {playing ? <><rect x="5" y="4" width="9" height="24" rx="2.4"/><rect x="18" y="4" width="9" height="24" rx="2.4"/></> : <path d="M5 6Q5 1 10 3L28 13Q32 16 28 19L10 29Q5 31 5 26Z"/>}
+      </svg> : <I fill="currentColor" />}
     </button>
   );
 }

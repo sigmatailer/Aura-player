@@ -44,6 +44,7 @@ export type Sheet =
   | "Текст"
   | "Стиль"
   | "Ползунок" | "Кнопка воспроизведения"
+  | "Новый пресет"
   | "Звук"
   | "Создать"
   | "Сортировка"
@@ -92,7 +93,7 @@ export function go(route: Route, root = false) {
 }
 export function back() {
   const s = ui.getState();
-  if (s.sheet) set({ sheet: s.sheet === "Стиль" ? "Текст" : null });
+  if (s.sheet) set({ sheet: s.sheet === "Новый пресет" ? "Звук" : s.sheet === "Стиль" ? "Текст" : null });
   else if (s.lyrics) set({ lyrics: false });
   else if (s.full) set({ full: false });
   else if (s.editing) set({ editing: false });

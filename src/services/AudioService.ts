@@ -324,6 +324,26 @@ export class AudioService {
       return /^ya_(\d+)/.exec(track.id)?.[1];
   }
 
+  private lastRemote?: { command:string; from:string; at:number };
+  private remote(command:string,from:"web"|"native") {
+    const at=performance.now(), last=this.lastRemote;
+    if(last && last.command===command && last.from!==from && at-last.at<200) return;
+    this.lastRemote={command,from,at};
+    const store=usePlayerStore.getState();
+    if(command==="pause"){store.setIsPlaying(false);return}
+    this.resumeAudioContext();
+    if(command==="next") store.nextTrack(false);
+    else if(command==="prev") store.prevTrack(true);
+    else if(command==="play"){
+      if(!store.isPlaying) store.setIsPlaying(true);
+      else if(this.audio.paused && !this.isLoadingTrack && this.audio.src) this.startSource(this.currentLoadId);
+    }
+  }
+
+  public get mediaDuration(){
+    return !this.isLoadingTrack && this.assignedLoad===this.currentLoadId && Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+  }
+
   constructor() {
     this.audio = new Audio();
     this.standby.setAttribute("playsinline", "true");
@@ -390,11 +410,14 @@ export class AudioService {
 
     this.syncSound();
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && usePlayerStore.getState().isPlaying)
+      if (!document.hidden && usePlayerStore.getState().isPlaying) {
         this.resumeAudioContext();
+        if (this.audio.ended) this.audio.dispatchEvent(new Event("ended"));
+      }
     });
     // Подписываемся на события аудио
     this.listen("timeupdate", () => {
+      if (this.isLoadingTrack || this.assignedLoad !== this.currentLoadId) return;
       this.transition();
       const delta = this.audio.currentTime - this.lastPosition;
       if (!this.audio.seeking && delta > 0 && delta < 2) this.heard += delta;
@@ -437,7 +460,8 @@ export class AudioService {
     });
 
     this.listen("pause", () => {
-      if (!this.audio.ended && this.audio.paused) this.cancelOverlap();
+      if (!this.audio.paused || this.isLoadingTrack || this.audio.ended) return;
+      this.cancelOverlap();
       if (typeof window !== "undefined" && "mediaSession" in navigator) {
         navigator.mediaSession.playbackState = "paused";
       }
@@ -480,19 +504,11 @@ export class AudioService {
 
     // Регистрируем обработчики управления для экрана блокировки / шторки уведомлений / гарнитуры
     if (typeof window !== "undefined" && "mediaSession" in navigator) {
+      // Support varies between WebViews. One unsupported action must not disable the rest.
+      for (const [action,command] of [["nexttrack","next"],["previoustrack","prev"],["play","play"],["pause","pause"]] as const) {
+        try { navigator.mediaSession.setActionHandler(action,()=>this.remote(command,"web")); } catch {}
+      }
       try {
-        navigator.mediaSession.setActionHandler("play", () => {
-          usePlayerStore.getState().setIsPlaying(true);
-        });
-        navigator.mediaSession.setActionHandler("pause", () => {
-          usePlayerStore.getState().setIsPlaying(false);
-        });
-        navigator.mediaSession.setActionHandler("previoustrack", () => {
-          usePlayerStore.getState().prevTrack();
-        });
-        navigator.mediaSession.setActionHandler("nexttrack", () => {
-          usePlayerStore.getState().nextTrack();
-        });
         navigator.mediaSession.setActionHandler("seekto", (details) => {
           if (details.seekTime !== undefined) {
             usePlayerStore.getState().setProgress(details.seekTime);
@@ -528,11 +544,9 @@ export class AudioService {
       ) => {
         const store = usePlayerStore.getState();
         if (action === "play_pause") {
-          store.togglePlayPause();
-        } else if (action === "next") {
-          store.nextTrack(false);
-        } else if (action === "prev") {
-          store.prevTrack();
+          this.remote(store.isPlaying ? "pause" : "play","native");
+        } else if (["play","pause","next","prev"].includes(action)) {
+          this.remote(action,"native");
         } else if (action === "repeat") {
           store.toggleRepeat();
         } else if (action === "seek" && typeof val === "number") {
@@ -625,6 +639,7 @@ export class AudioService {
     });
 
     this.listen("ended", async () => {
+      if(!this.audio.ended || !usePlayerStore.getState().isPlaying) return;
       // Защита от ложных срабатываний ended при сбросе src или во время переключения
       if (
         this.failedLoad ||
@@ -674,23 +689,12 @@ export class AudioService {
       this.heard = this.lastPosition = 0;
       state.nextTrack(true);
 
-      // Fix: Если трек остался тот же (например, включен repeat "one"), вручную перезапускаем плеер с 0:00
-      setTimeout(() => {
-        const newState = usePlayerStore.getState();
-        if (
-          newState.isPlaying &&
-          newState.currentTrackIndex === state.currentTrackIndex
-        ) {
-          this.audio.currentTime = 0;
-          this.resumeAudioContext();
-          const playPromise = this.audio.play();
-          if (playPromise !== undefined) {
-            playPromise.catch((e) => {
-              if (e.name !== "AbortError") console.error(e);
-            });
-          }
-        }
-      }, 0);
+      // Background timers may be suspended while the screen is locked.
+      const next = usePlayerStore.getState();
+      if (next.isPlaying && next.currentTrackIndex === state.currentTrackIndex && next.queue[next.currentTrackIndex]?.id===currentTrack?.id) {
+        this.audio.currentTime = 0;
+        this.startSource(this.currentLoadId);
+      }
     });
 
     // Подписываемся на изменения в Zustand store
@@ -737,7 +741,7 @@ export class AudioService {
           : null;
 
       let trackChanged = false;
-      if (currentTrack?.id !== prevTrack?.id) {
+      if (currentTrack?.id !== prevTrack?.id || (state.currentTrackIndex !== prevState.currentTrackIndex && this.audio.ended)) {
         trackChanged = true;
         this.isLoadingTrack = true;
         this.audio.pause();
@@ -803,6 +807,7 @@ export class AudioService {
         this.cancelOverlap();
       // Play/Pause изменилось
       if (!trackChanged && state.isPlaying !== prevState.isPlaying) {
+        if(currentTrack) this.updateMediaSession(currentTrack,state.isPlaying);
         if (typeof window !== "undefined" && "mediaSession" in navigator) {
           navigator.mediaSession.playbackState = state.isPlaying
             ? "playing"
@@ -1557,18 +1562,17 @@ export class AudioService {
   }
 
   public updateMediaSession(track: Track | null, isPlaying: boolean = true) {
-    if (typeof window === 'undefined' || !('mediaSession' in navigator)) return;
-
+    if (typeof window === 'undefined') return;
+    const session=navigator.mediaSession;
     if (!track) {
-      navigator.mediaSession.metadata = null;
-      navigator.mediaSession.playbackState = 'none';
+      if(session){session.metadata=null;session.playbackState='none'}
       if (typeof window !== 'undefined' && (window as any).AuraAndroidBridge) {
         try { (window as any).AuraAndroidBridge.stopMedia(); } catch (e) {}
       }
       return;
     }
 
-    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    if(session) session.playbackState = isPlaying ? 'playing' : 'paused';
 
     const rawCover = track.customCoverPath || track.originalCoverUrl || '';
     const artworks: MediaImage[] = [];
@@ -1590,7 +1594,7 @@ export class AudioService {
     }
 
     try {
-      navigator.mediaSession.metadata = new MediaMetadata({
+      if(session) session.metadata = new MediaMetadata({
         title: track.title || 'Unknown Title',
         artist: track.artist || 'Unknown Artist',
         album: track.album || 'Aura',
