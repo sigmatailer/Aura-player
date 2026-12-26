@@ -22,11 +22,13 @@ export function useDismiss(
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     start.current = [];
-    const ms = document.documentElement.classList.contains("still")
-      ? 0
-      : exit
-        ? 265
-        : 300;
+    const ms =
+      document.documentElement.classList.contains("still") ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? 0
+        : exit
+          ? 225
+          : 275;
     el.style.transition = "transform " + ms + "ms cubic-bezier(.22,.74,.24,1)";
     el.style.transform = exit ? "translate3d(0,102%,0)" : "";
     if (exit) {
@@ -55,8 +57,9 @@ export function useDismiss(
         el = e.currentTarget,
         dy = t.clientY - start.current[1];
       if (el.scrollTop > 1 || e.touches.length !== 1) return finish(el);
-      if (dy <= 0 || dy < Math.abs(t.clientX - start.current[0])) {
-        if (!el.style.transform) return;
+      if (start.current.length === 3) {
+        if (dy < 4 || dy < Math.abs(t.clientX - start.current[0]) * 1.15)
+          return;
       }
       start.current[3] = Math.max(0, dy);
       if (frame.current) return;
@@ -76,12 +79,57 @@ export function useDismiss(
         dx = t.clientX - start.current[0],
         dy = t.clientY - start.current[1],
         dt = performance.now() - start.current[2];
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) horizontal?.(dx);
+      if (
+        start.current.length === 3 &&
+        Math.abs(dx) > 60 &&
+        Math.abs(dx) > Math.abs(dy)
+      )
+        horizontal?.(dx);
       if (start.current.length > 3 || dy > 36)
         finish(
           e.currentTarget,
           dy > Math.abs(dx) && (dy > 86 || (dy > 36 && dt < 200)),
         );
     },
+  };
+}
+
+// Animate explicit dismissal without delaying navigation or menu actions.
+export function dismissTap(
+  event: React.MouseEvent<HTMLElement>,
+  close: () => void,
+) {
+  const root = event.currentTarget.closest<HTMLElement>(".overlay,.full");
+  if (
+    !root ||
+    !root.animate ||
+    document.documentElement.classList.contains("still") ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    close();
+    return;
+  }
+  if (root.dataset.closing) return;
+  const panel = root.querySelector<HTMLElement>(".sheet") || root;
+  root.dataset.closing = "true";
+  const animation = panel.animate(
+    [
+      { transform: getComputedStyle(panel).transform },
+      { transform: "translate3d(0,102%,0)" },
+    ],
+    { duration: 225, easing: "cubic-bezier(.36,.02,.4,1)", fill: "forwards" },
+  );
+  const fade =
+    panel !== root
+      ? root.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 225,
+          fill: "forwards",
+        })
+      : null;
+  animation.onfinish = () => {
+    animation.cancel();
+    fade?.cancel();
+    delete root.dataset.closing;
+    if (root.isConnected && panel.isConnected) close();
   };
 }

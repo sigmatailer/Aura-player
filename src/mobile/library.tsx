@@ -1,4 +1,6 @@
-import { useDismiss } from "./useDismiss";
+import { AddAudio, EmptyDownloads } from "./Downloads";
+import { Download, Filter } from "lucide-react";
+import { useDismiss, dismissTap } from "./useDismiss";
 import { run } from "./core";
 import { ImagePlus } from "lucide-react";
 import { pickImage } from "../utils/mediaPicker";
@@ -92,19 +94,22 @@ export function Collection() {
     { id: "liked", name: "Любимые", tracks: l.likedTracks },
     {
       id: "cache",
-      name: "В кэше",
+      name: "Скачанные",
       tracks: unique([
+        ...l.downloadedTracks,
         ...Object.values(cached).flatMap((x) => (x.track ? [x.track] : [])),
         ...all.filter((t) => cached[t.id]),
       ]),
     },
     ...l.playlists,
   ];
-  if (l.downloadedTracks.length)
-    lists.push({ name: "На устройстве", tracks: l.downloadedTracks });
-  const tabs = ["Все", "Плейлисты"];
+  const tabs = ["Все", "Плейлисты", "Альбомы", "Исполнители"];
   const result = (
-    tab === "Все" ? [...lists, ...groups(false), ...groups(true)] : lists
+    tab === "Все"
+      ? [...lists, ...groups(false), ...groups(true)]
+      : tab === "Плейлисты"
+        ? lists
+        : groups(tab === "Исполнители")
   ).filter((x) => x.name.toLowerCase().includes(q.toLowerCase()));
   if (az) result.sort((a, b) => a.name.localeCompare(b.name, "ru"));
   return (
@@ -167,7 +172,10 @@ export function Collection() {
           ))}
         </div>
       </div>
-      <div className={grid ? "grid" : "list"}>
+      <div
+        key={tab}
+        className={grid ? "grid collection-items" : "list collection-items"}
+      >
         {result.map((g, i) =>
           g.id === "liked" || g.id === "cache" ? (
             <button className="card" key={g.id} onClick={() => go(g)}>
@@ -175,7 +183,7 @@ export function Collection() {
                 {g.id === "liked" ? (
                   <Heart fill="currentColor" />
                 ) : (
-                  <CloudDownload />
+                  <Download />
                 )}
               </span>
               <span>
@@ -418,7 +426,16 @@ export function Playlist({ g }: { g: Group }) {
     liked = g.id === "liked",
     pl = l.playlists.find((p) => p.id === g.id);
   const cached = cache((s) => s.cachedTracks);
-  const base = liked ? l.likedTracks : pl?.tracks || ts;
+  const downloads = g.id === "cache";
+  const base = downloads
+    ? unique([
+        ...l.downloadedTracks,
+        ...Object.values(cached).flatMap((x) => (x.track ? [x.track] : [])),
+        ...ts.filter((t) => cached[t.id]),
+      ])
+    : liked
+      ? l.likedTracks
+      : pl?.tracks || ts;
   const [confirmDelete, askDelete] = useState(false);
   const [q, query] = useState(""),
     [looking, look] = useState(false),
@@ -429,14 +446,14 @@ export function Playlist({ g }: { g: Group }) {
     [banner, chooseBanner] = useState(pl?.coverUrl),
     [title, rename] = useState(g.name);
   const original = useRef<Track[]>([]);
-  const tracks = base.filter(
-    (t) =>
-      (g.id !== "cache" || cached[t.id]) &&
-      (t.title + " " + t.artist).toLowerCase().includes(q.toLowerCase()),
+  const tracks = base.filter((t) =>
+    (t.title + " " + t.artist).toLowerCase().includes(q.toLowerCase()),
   );
   if (order === 4 && g.id === "cache")
     tracks.sort(
-      (a, b) => (cached[b.id]?.cachedAt || 0) - (cached[a.id]?.cachedAt || 0),
+      (a, b) =>
+        (cached[b.id]?.cachedAt || b.addedAt || 0) -
+        (cached[a.id]?.cachedAt || a.addedAt || 0),
     );
   if (order === 4 && g.id !== "cache") {
     if (!liked) tracks.reverse();
@@ -475,11 +492,13 @@ export function Playlist({ g }: { g: Group }) {
       pl?.coverUrl || g.coverUrl,
     );
   };
-  const hero = pl
-    ? edit
-      ? banner
-      : pl.coverUrl
-    : g.coverUrl || (!liked && art(base[0]));
+  const hero = downloads
+    ? undefined
+    : pl
+      ? edit
+        ? banner
+        : pl.coverUrl
+      : g.coverUrl || (!liked && art(base[0]));
   const sheet = ui((s) => s.sheet);
   const dismiss = useDismiss(back, undefined, sheet);
   return (
@@ -494,7 +513,7 @@ export function Playlist({ g }: { g: Group }) {
           }}
         />
       ) : (
-        <div className="wash" />
+        <div className={downloads ? "wash downloads-wash" : "wash"} />
       )}
       <div className="bar sticky over">
         {edit ? (
@@ -522,30 +541,36 @@ export function Playlist({ g }: { g: Group }) {
               <ChevronLeft />
             </button>
             <span className="grow" />
-            <button
-              className="circle"
-              aria-label="Найти трек"
-              onClick={() => look(true)}
-            >
-              <Search />
-            </button>
-            <button
-              className="circle"
-              aria-label="Сортировка"
-              onClick={() => set({ sheet: "Сортировка" })}
-            >
-              <ListFilter />
-            </button>
-            <button
-              className="circle"
-              aria-label="Действия"
-              onClick={() => {
-                askDelete(false);
-                set({ sheet: "Действия" });
-              }}
-            >
-              <MoreVertical />
-            </button>
+            {(!downloads || base.length > 0) && (
+              <>
+                <button
+                  className="circle"
+                  aria-label="Найти трек"
+                  onClick={() => look(true)}
+                >
+                  <Search />
+                </button>
+                <button
+                  className="circle"
+                  aria-label="Сортировка"
+                  onClick={() => set({ sheet: "Сортировка" })}
+                >
+                  {downloads ? <Filter /> : <ListFilter />}
+                </button>
+              </>
+            )}
+            {!downloads && (
+              <button
+                className="circle"
+                aria-label="Действия"
+                onClick={() => {
+                  askDelete(false);
+                  set({ sheet: "Действия" });
+                }}
+              >
+                <MoreVertical />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -568,8 +593,16 @@ export function Playlist({ g }: { g: Group }) {
         </div>
       ) : (
         !edit && (
-          <div className="emblem">
-            {liked ? (
+          <div
+            className={
+              downloads
+                ? "emblem download-icon" + (base.length ? "" : " empty")
+                : "emblem"
+            }
+          >
+            {downloads ? (
+              <Download />
+            ) : liked ? (
               <Heart fill="currentColor" />
             ) : (
               <Art url={g.coverUrl || art(base[0])} icon={<ListMusic />} />
@@ -586,32 +619,48 @@ export function Playlist({ g }: { g: Group }) {
       ) : (
         <h1>{pl?.name || g.name}</h1>
       )}
+      {downloads && <small>Ваши скачанные треки</small>}
       {liked && <small>Ваши лайкнутые треки</small>}
       <small>
-        {busy ? "Загрузка…" : count(edit ? draft.length : tracks.length)}
+        {downloads && base.length
+          ? base.length + " добавлено"
+          : busy
+            ? "Загрузка…"
+            : count(edit ? draft.length : tracks.length)}
       </small>
-      {!edit ? (
+      {downloads && !base.length ? (
+        <EmptyDownloads />
+      ) : !edit ? (
         <>
           <div className="bar actions">
-            <button className="primary pill grow" onClick={() => start()}>
+            <button
+              className="primary pill grow"
+              disabled={!tracks.length}
+              onClick={() => start()}
+            >
               <Play fill="currentColor" />
               Слушать
             </button>
+            {downloads && <AddAudio />}
             <button
+              disabled={!tracks.length}
               className="circle"
               aria-label="Перемешать"
               onClick={() => start(true)}
             >
               <Shuffle />
             </button>
-            <button
-              className="circle"
-              aria-label="Кэшировать"
-              onClick={() => saveAudio(tracks)}
-            >
-              <CloudDownload />
-            </button>
+            {!downloads && (
+              <button
+                className="circle"
+                aria-label="Кэшировать"
+                onClick={() => saveAudio(tracks)}
+              >
+                <CloudDownload />
+              </button>
+            )}
           </div>
+          {downloads && !tracks.length && <small>Треки не найдены</small>}
           <Rows ts={tracks} title={pl?.name || g.name} />
         </>
       ) : (
@@ -706,7 +755,7 @@ export function Playlist({ g }: { g: Group }) {
         </>
       )}
       {sheet === "Сортировка" && (
-        <div className="overlay" onClick={back}>
+        <div className="overlay" onClick={(e) => dismissTap(e, back)}>
           <section {...dismiss} className="sheet">
             <div className="panel">
               {sorts.map((x, i) => (
@@ -721,8 +770,12 @@ export function Playlist({ g }: { g: Group }) {
         </div>
       )}
       {sheet === "Действия" && (
-        <div className="overlay" onClick={back}>
-          <section {...dismiss} className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="overlay" onClick={(e) => dismissTap(e, back)}>
+          <section
+            {...dismiss}
+            className="sheet"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h2>{pl?.name || g.name}</h2>
             <small>{count(base.length)}</small>
             {pl && confirmDelete ? (

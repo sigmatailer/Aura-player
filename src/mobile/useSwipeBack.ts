@@ -44,6 +44,7 @@ export function useSwipeBack(
       timer = 0;
     function reset() {
       cancelAnimationFrame(frame);
+      frame = 0;
       clearTimeout(timer);
       page?.view.remove();
       node.classList.remove("back-drag");
@@ -52,6 +53,7 @@ export function useSwipeBack(
       tracking = drag = settling = false;
     }
     function draw() {
+      frame = 0;
       node.style.transform = "translate3d(" + dx + "px,0,0)";
       if (page)
         page.view.style.transform =
@@ -96,8 +98,7 @@ export function useSwipeBack(
       }
       if (e.cancelable) e.preventDefault();
       dx = Math.min(width, Math.max(0, distance));
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
+      if (!frame) frame = requestAnimationFrame(draw);
     }
     function end(e: TouchEvent) {
       tracking = false;
@@ -108,7 +109,9 @@ export function useSwipeBack(
         e.type === "touchend" &&
         (dx > width * 0.32 ||
           (dx > 40 && dx / Math.max(1, e.timeStamp - startTime) > 0.5));
-      const ms = prefs.getState().motion ? 210 : 0;
+      const ms = prefs.getState().motion
+        ? Math.round(145 + 120 * (commit ? 1 - dx / width : dx / width))
+        : 0;
       node.style.transition =
         "transform " + ms + "ms cubic-bezier(.22,.7,.25,1)";
       if (page) page.view.style.transition = node.style.transition;

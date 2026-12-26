@@ -33,6 +33,7 @@
 :root {
   --ink: white;
   --base: black;
+  --ease-out:cubic-bezier(.2,.78,.2,1);
   --bg: black;
   --accent: white;
   --glass: 85%;
@@ -81,7 +82,7 @@ main.locked {
   margin: auto;
   padding: calc(var(--top) + 5px) var(--pad) calc(162px + var(--bottom));
   min-height: 100%;
-  animation: enter 0.29s ease;
+  animation: enter .28s var(--ease-out);
   isolation: isolate;
 }
 button,
@@ -132,7 +133,8 @@ button {
   min-height: 38px;
 }
 button:active {
-  transform: scale(0.952);
+  transition-duration:90ms;
+  transform: scale(0.97);
   opacity: 0.76;
 }
 button:disabled,
@@ -778,7 +780,7 @@ nav button[aria-current="page"] {
   max-height: 86dvh;
   overflow: auto;
   overscroll-behavior: contain;
-  animation: rise 0.3s ease-out;
+  animation: rise .34s var(--ease-out);
   padding: 12px var(--pad) calc(12px + var(--bottom));
 }
 .sheet:before {
@@ -1006,13 +1008,13 @@ progress {
 }
 @keyframes rise {
   from {
-    transform: translateY(100%);
+    transform: translate3d(0,100%,0);
   }
 }
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(11px);
+    transform: translate3d(0,8px,0);
   }
 }
 @keyframes fade {
@@ -1705,3 +1707,13 @@ footer.compact .mini-meter { inset:0 var(--inset) }
 main.back-preview { position:fixed;inset:0;overflow:hidden;pointer-events:none; }
 main.back-drag {position:relative;background:var(--bg);will-change:transform;box-shadow:-8px 0 32px #0005}
 main:is(.back-preview,.back-restored) .screen {animation:none}
+
+.collection-items {animation: enter .24s var(--ease-out)}
+@media (prefers-reduced-motion: reduce){
+  .screen,.overlay,.sheet,.full,.toast,.empty-downloads,.collection-items,.wave-flow {animation:none!important}
+  footer * {transition:none!important}
+}
+main.locked .screen :is(.word,.art,.row),main.back-preview * {animation-play-state:paused!important}
+.row {content-visibility:auto;contain-intrinsic-size:auto 60px;overflow-clip-margin:8px}
+
+[data-closing] > * {pointer-events:none}

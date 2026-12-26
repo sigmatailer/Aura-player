@@ -1,3 +1,4 @@
+import { readAudio } from "./localAudio";
 import { useFade } from "./fade";
 import { createSpace } from './space';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -171,7 +172,7 @@ export class AudioService {
     const job = this.pending;
     const ya = this.yandexId(track);
     const token = localStorage.getItem("yandex_access_token");
-    const path =
+    const path = track.filePath?.startsWith("device:") ? null :
       (!ya &&
         (track.cachedFilePath ||
           useCacheStore.getState().cachedTracks[track.id]?.cachedPath)) ||
@@ -1342,6 +1343,13 @@ export class AudioService {
 
   // A cross-origin media element can play directly but feeds silence into Web Audio.
   private async mediaSource(path: string, loadId: number) {
+    if(path.startsWith("device:")){
+      const blob=await readAudio(path);
+      if(loadId!==this.currentLoadId)return false;
+      if(!blob)throw new Error("Файл удалён из скачанных");
+      const owned=URL.createObjectURL(blob);
+      return {owned,src:owned};
+    }
     const file = path.replace(/^local:/, "");
     const remote = /^https?:/i.test(file);
     const direct = /^(blob:|data:|asset:|https?:\/\/asset.localhost\/)/i.test(
@@ -1424,7 +1432,7 @@ export class AudioService {
         trackId: track.id,
         duration: track.duration,
       }).catch(() => undefined);
-    } else if (!cachedLocalPath) {
+    } else if (!cachedLocalPath && !track.filePath?.startsWith("device:")) {
       const cacheInfo = useCacheStore.getState().cachedTracks[track.id];
       if (cacheInfo?.cachedPath) {
         cachedLocalPath = cacheInfo.cachedPath;

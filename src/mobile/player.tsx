@@ -1,5 +1,7 @@
+import { useCallback } from "react";
+import { ImportAudio, removeImport } from "./Downloads";
 import { PlayerOptions, SeekArt, shapeName } from "./PlayerSettings";
-import { useDismiss } from "./useDismiss";
+import { useDismiss, dismissTap } from "./useDismiss";
 import { PinButton } from "./social";
 import { audioService } from "../services/AudioService";
 import { useEffect, useRef, useState } from "react";
@@ -358,7 +360,18 @@ export function Mini({ t }: { t: Track }) {
   return (
     <div className="mini pill">
       <div className="mini-meter">
-        <div className="fill" style={{transform: "scaleX(" + Math.min(1, pos / (audioService.mediaDuration || t.duration || 1)) + ")"}} />
+        <div
+          className="fill"
+          style={{
+            transform:
+              "scaleX(" +
+              Math.min(
+                1,
+                pos / (audioService.mediaDuration || t.duration || 1),
+              ) +
+              ")",
+          }}
+        />
       </div>
       <button className="grow track" onClick={() => set({ full: true })}>
         <Art round url={art(t)} />
@@ -402,26 +415,101 @@ function ArtistPhoto({ t }: { t: Track }) {
   }, [t.artist, t.artistImage]);
   return <Art round url={src} icon={t.artist[0]} />;
 }
-function LiveProgress({style,progress,duration,playing}:{style:string;progress:number;duration:number;playing:boolean}) {
-  const motion = prefs(s=>s.motion);
-  const covered = ui(s=>!!s.sheet);
-  const [position,update] = useState<number>();
-  useEffect(()=>{
-    if(!playing || !motion || covered) return;
-    let frame=0;
-    function tick() {
-      update(audioService.lyricTime);
-      frame=requestAnimationFrame(tick);
-    }
-    frame=requestAnimationFrame(tick);
-    return ()=>cancelAnimationFrame(frame);
-  },[playing,motion,covered]);
-  const current=playing && motion && position!==undefined && Math.abs(position-progress)<1 ? position : progress;
-  return <SeekArt style={style} progress={current/(duration||1)} playing={playing && motion && !covered}/>;
+function LiveProgress({
+  style,
+  progress,
+  duration,
+  playing,
+}: {
+  style: string;
+  progress: number;
+  duration: number;
+  playing: boolean;
+}) {
+  const motion = prefs((s) => s.motion);
+  const covered = ui((s) => !!s.sheet);
+  const clock = useCallback(() => {
+    const time = audioService.lyricTime;
+    return time === undefined || !duration ? undefined : time / duration;
+  }, [duration]);
+  return (
+    <SeekArt
+      style={style}
+      progress={progress / (duration || 1)}
+      playing={playing && motion && !covered}
+      clock={clock}
+    />
+  );
 }
 
+function Timeline({
+  t,
+  upcoming,
+  shuffle,
+  seekStyle,
+  skin,
+}: {
+  t: Track;
+  upcoming?: Track;
+  shuffle: boolean;
+  seekStyle: string;
+  skin?: string;
+}) {
+  const progress = player((s) => s.progress),
+    playing = player((s) => s.isPlaying);
+  return (
+    <div>
+      <div className="seek custom-seek">
+        <LiveProgress
+          key={t.id}
+          style={seekStyle}
+          duration={audioService.mediaDuration || t.duration}
+          progress={progress}
+          playing={playing}
+        />
+        <input
+          aria-label="Позиция"
+          type="range"
+          min="0"
+          max={audioService.mediaDuration || t.duration || 1}
+          step=".1"
+          value={progress}
+          onChange={(e) => player.getState().setProgress(+e.target.value)}
+        />
+        {skin && <img className="seek-skin" src={skin} alt="" />}
+      </div>
+      <div className="bar">
+        <small className="grow">{time(progress)}</small>
+        <button className="next-up" onClick={() => set({ sheet: "Очередь" })}>
+          {upcoming && <Art url={art(upcoming)} />}
+          <span className="cut">
+            Далее
+            {upcoming
+              ? ": " + upcoming.title
+              : shuffle
+                ? " · Вперемешку"
+                : " · Очередь"}
+          </span>
+        </button>
+        <small className="grow">
+          {time(audioService.mediaDuration || t.duration)}
+        </small>
+      </div>
+    </div>
+  );
+}
 export function Full({ t }: { t: Track }) {
-  const p = player(),
+  const p = {
+      playbackContext: player((s) => s.playbackContext),
+      queue: player((s) => s.queue),
+      currentTrackIndex: player((s) => s.currentTrackIndex),
+      repeatMode: player((s) => s.repeatMode),
+      isShuffle: player((s) => s.isShuffle),
+      nextTrack: player((s) => s.nextTrack),
+      prevTrack: player((s) => s.prevTrack),
+      toggleShuffle: player((s) => s.toggleShuffle),
+      toggleRepeat: player((s) => s.toggleRepeat),
+    },
     l = library(),
     ctx = p.playbackContext,
     lyrics = ui((s) => s.lyrics),
@@ -452,7 +540,11 @@ export function Full({ t }: { t: Track }) {
         style={{ backgroundImage: 'url("' + picture("Фон плеера") + '")' }}
       />
       <div className="bar">
-        <button aria-label="Свернуть" className="circle clear" onClick={back}>
+        <button
+          aria-label="Свернуть"
+          className="circle clear"
+          onClick={(e) => (lyrics ? back() : dismissTap(e, back))}
+        >
           <ChevronDown />
         </button>
         <button
@@ -490,39 +582,15 @@ export function Full({ t }: { t: Track }) {
               <span className="cut">{t.artist}</span>
             </button>
           </div>
-          <div>
-            <div className="seek custom-seek">
-              <LiveProgress key={t.id} style={seekStyle} duration={audioService.mediaDuration || t.duration} progress={p.progress} playing={p.isPlaying} />
-              <input
-                aria-label="Позиция"
-                type="range"
-                min="0"
-                max={audioService.mediaDuration || t.duration || 1}
-                step=".1"
-                value={p.progress}
-                onChange={(e) => p.setProgress(+e.target.value)}
-              />
-              {slots["Ползунок"] && (!fallback["Ползунок"] || !art(t)) && <img className="seek-skin" src={slots["Ползунок"]} alt="" />}
-            </div>
-            <div className="bar">
-              <small className="grow">{time(p.progress)}</small>
-              <button
-                className="next-up"
-                onClick={() => set({ sheet: "Очередь" })}
-              >
-                {upcoming && <Art url={art(upcoming)} />}
-                <span className="cut">
-                  Далее
-                  {upcoming
-                    ? ": " + upcoming.title
-                    : p.isShuffle
-                      ? " · Вперемешку"
-                      : " · Очередь"}
-                </span>
-              </button>
-              <small className="grow">{time(t.duration)}</small>
-            </div>
-          </div>
+          <Timeline
+            t={t}
+            upcoming={upcoming}
+            shuffle={p.isShuffle}
+            seekStyle={seekStyle}
+            skin={
+              !fallback["Ползунок"] || !art(t) ? slots["Ползунок"] : undefined
+            }
+          />
           <div className="transport pill" data-shape={shapeName(playShape)}>
             <button
               aria-label="Повтор"
@@ -531,7 +599,7 @@ export function Full({ t }: { t: Track }) {
             >
               {p.repeatMode === "one" ? <Repeat1 /> : <Repeat />}
             </button>
-            <button aria-label="Предыдущий" onClick={()=>p.prevTrack()}>
+            <button aria-label="Предыдущий" onClick={() => p.prevTrack()}>
               <SkipBack fill="currentColor" />
             </button>
             <Toggle big />
@@ -679,17 +747,35 @@ function TrackMenu({ t }: { t: Track }) {
         <ArtistPhoto key={t.id} t={t} />
         Перейти к артисту<small className="grow cut">{t.artist}</small>
       </button>
-      <button
-        className="item"
-        disabled={!!saved}
-        onClick={() => {
-          saveAudio([t]);
-          back();
-        }}
-      >
-        {saved ? <Check /> : <CloudDownload />}
-        {saved ? "В кэше" : "Кэшировать"}
-      </button>
+      {t.filePath?.startsWith("device:") ? (
+        <button
+          className="item danger"
+          onClick={() => {
+            if (
+              window.confirm(
+                "Удалить копию из Aura? Исходный файл останется на устройстве.",
+              )
+            ) {
+              back();
+              void removeImport(t);
+            }
+          }}
+        >
+          Удалить из скачанных
+        </button>
+      ) : (
+        <button
+          className="item"
+          disabled={!!saved}
+          onClick={() => {
+            saveAudio([t]);
+            back();
+          }}
+        >
+          {saved ? <Check /> : <CloudDownload />}
+          {saved ? "Скачано" : "Скачать"}
+        </button>
+      )}
     </>
   );
 }
@@ -745,7 +831,7 @@ export function Sheets() {
   )
     return null;
   return (
-    <div className="overlay" onClick={back}>
+    <div className="overlay" onClick={(e) => dismissTap(e, back)}>
       <section
         role="dialog"
         aria-label={sheet}
@@ -772,9 +858,12 @@ export function Sheets() {
         {sheet === "Трек" && target && <TrackMenu t={target} />}
         {sheet === "Добавить" && target && <Add t={target} />}
         {sheet === "Создать" && <Create />}
+        {sheet === "Аудиофайлы" && <ImportAudio />}
         {sheet === "Звук" && <Sound />}
         {sheet === "Новый пресет" && <NewPreset />}
-        {(sheet === "Ползунок" || sheet === "Кнопка воспроизведения") && <PlayerOptions kind={sheet} />}
+        {(sheet === "Ползунок" || sheet === "Кнопка воспроизведения") && (
+          <PlayerOptions kind={sheet} />
+        )}
         {(sheet === "Текст" || sheet === "Стиль") && <LyricConfig />}
         {sheet === "Поделиться" && (
           <textarea

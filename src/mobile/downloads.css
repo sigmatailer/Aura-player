@@ -1,0 +1,90 @@
+.downloads-wash {
+  height: calc(var(--top) + 243px);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--ink) 44%, var(--bg)),
+    transparent
+  );
+}
+.download-icon {
+  height: clamp(92px, 13svh, 118px);
+}
+.download-icon.empty {
+  padding-bottom: clamp(12px, 6svh, 56px);
+  height: clamp(106px, 19svh, 174px);
+}
+.download-icon svg {
+  width: 54px;
+  height: 54px;
+  stroke-width: 1.55;
+}
+.empty-downloads {
+  text-align: center;
+  animation: enter 0.32s var(--ease-out);
+}
+.empty-downloads small {
+  margin: 5px auto 16px;
+  line-height: 1.4;
+  max-width: 30em;
+  text-wrap: balance;
+}
+.empty-downloads .add-audio {
+  margin: 0;
+  height: 44px;
+  border-radius: 12px;
+}
+.ghost-tracks {
+  max-height: max(0px, calc(100svh - var(--top) - var(--bottom) - 546px));
+  overflow: hidden;
+  grid-auto-rows: max-content;
+  margin: clamp(10px, 3svh, 28px) auto 16px;
+  width: 75%;
+  display: grid;
+  gap: 10px;
+  mask-image: linear-gradient(black, transparent);
+  -webkit-mask-image: linear-gradient(black, transparent);
+}
+.ghost-tracks > div {
+  display: grid;
+  grid-template-columns: clamp(25px, calc(12svh - 66px), 40px) 1fr 10%;
+  align-items: center;
+  gap: 10px;
+}
+.ghost-tracks :is(i, b, span),
+.ghost-tracks span:after {
+  background: var(--surface);
+  border-radius: 4px;
+  height: 10px;
+}
+.ghost-tracks i {
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 9px;
+}
+.ghost-tracks span {
+  transform: translateY(-7px);
+}
+.ghost-tracks span:after {
+  content: "";
+  display: block;
+  width: 60%;
+  transform: translateY(15px);
+  height: 8px;
+}
+.import-panel.panel {
+  margin: 0;
+}
+.import-panel .item {
+  gap: 20px;
+  min-height: 51px;
+  padding: 8px 20px;
+}
+.import-panel small {
+  margin-top: 3px;
+}
+.import-panel svg {
+  flex: none;
+}
+.screen:has(.downloads-wash) {
+  padding-bottom: calc(var(--bottom) + 106px);
+}

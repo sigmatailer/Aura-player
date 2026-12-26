@@ -48,8 +48,8 @@ export function Dots({ seed = 0 }: { seed?: number }) {
   useEffect(() => {
     const c = ref.current!,
       ctx = c.getContext("2d")!;
-    let frame = 0,
-      visible = true;
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0, visible = false;
     let w=0,h=0,color="";
     const measure=()=>{
       w=c.clientWidth;
@@ -58,8 +58,8 @@ export function Dots({ seed = 0 }: { seed?: number }) {
     };
     measure();
     const draw = (ms: number) => {
-      if (!visible) return;
-      if (!seed && motion) frame = requestAnimationFrame(draw);
+      if (!visible || document.hidden) return;
+      if (!seed && motion && !reduced.matches) frame = requestAnimationFrame(draw);
 
       const d = Math.min(devicePixelRatio, 1.5),
         gap = seed ? 4 : 5.6;
@@ -101,22 +101,27 @@ export function Dots({ seed = 0 }: { seed?: number }) {
       }
       ctx.fill();
     };
-    const theme=new MutationObserver(measure);
+    const redraw=()=>{
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(draw);
+    };
+    reduced.addEventListener("change",redraw);
+    document.addEventListener("visibilitychange",redraw);
+    const theme=new MutationObserver(()=>{measure();redraw()});
     theme.observe(document.documentElement,{attributes:true,attributeFilter:["style","class"]});
     const obs = new IntersectionObserver(([e]) => {
       visible = e.isIntersecting;
-      cancelAnimationFrame(frame);
-
-      if (visible) draw(performance.now());
+      redraw();
     });
     obs.observe(c);
     const resize = new ResizeObserver(() => {
       measure();
-      cancelAnimationFrame(frame);
-      draw(performance.now());
+      redraw();
     });
     resize.observe(c);
     return () => {
+      document.removeEventListener("visibilitychange",redraw);
+      reduced.removeEventListener("change",redraw);
       theme.disconnect();
       obs.disconnect();
       resize.disconnect();

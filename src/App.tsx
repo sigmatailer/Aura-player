@@ -1,3 +1,4 @@
+import { useDeviceLibrary } from "./mobile/Downloads";
 import { useSwipeBack } from "./mobile/useSwipeBack";
 import { PlayerSettings } from "./mobile/PlayerSettings";
 import { Friends, FindPeople, Person } from "./mobile/social";
@@ -80,6 +81,7 @@ export default function App() {
   const previous = useRef(0),
     main = useRef<HTMLElement>(null),
     positions = useRef<number[]>([]);
+  useDeviceLibrary();
   useSwipeBack(main,stack,!!(full || sheet || editing));
   useLayoutEffect(() => {
     const node = main.current!;
@@ -133,7 +135,7 @@ export default function App() {
   const pinned =
     typeof route === "object" &&
     (route.personId || route.artist ||
-      (route.id && route.id !== "cache") ||
+      route.id ||
       route.remote?.includes("/playlists/"));
   const shrink = compact && !pinned && p.nav === "Плавающие" && !!t;
   const nav = (i: number, side = false) => {

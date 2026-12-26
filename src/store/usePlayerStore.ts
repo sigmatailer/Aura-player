@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, createJSONStorage, type PersistStorage } from 'zustand/middleware';
 import { PlayerState, SettingsState, Track } from '../types';
 import { audioService } from '../services/AudioService';
 
@@ -121,6 +121,29 @@ export function planNext(state:PlayerState) {
     planned = { keys, update:chooseNext(state,true) };
   }
   return planned.update;
+}
+
+// Progress updates don't change persisted fields. Avoid serializing the entire
+// queue and synchronously writing localStorage on each audio timeupdate.
+function playerStorage<S extends object>(): PersistStorage<S> | undefined {
+  const storage = createJSONStorage<S>(() => localStorage);
+  if (!storage) return;
+  let previous: S | undefined;
+  return {
+    ...storage,
+    setItem(key, value) {
+      const last = previous;
+      const state = value.state;
+      if (last && (Object.keys(state) as (keyof S)[]).every(k => Object.is(state[k], last[k]))) return;
+      const result = storage.setItem(key, value);
+      previous = state;
+      return result;
+    },
+    removeItem(key) {
+      previous = undefined;
+      return storage.removeItem(key);
+    },
+  };
 }
 
 export const usePlayerStore = create<PlayerState>()(
@@ -397,6 +420,7 @@ export const usePlayerStore = create<PlayerState>()(
     }),
     {
       name: 'player-storage',
+      storage: playerStorage(),
       partialize: (state) => ({ 
         queue: state.queue, playbackContext:state.playbackContext,
         currentTrackIndex: state.currentTrackIndex,

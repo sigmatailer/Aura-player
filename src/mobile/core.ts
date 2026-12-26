@@ -37,6 +37,7 @@ export type Route =
   | "Аккаунт"
   | Group;
 export type Sheet =
+  | "Аудиофайлы"
   | "Список друзей"
   | "Трек"
   | "Добавить"
@@ -302,7 +303,7 @@ export async function saveAudio(ts: Track[], silent = false) {
   for (const t of ts) {
     try {
       const c = cache.getState();
-      if (!c.isCached(t.id)) {
+      if (!t.filePath?.startsWith('device:') && !c.isCached(t.id)) {
         const limit = prefs.getState().limit;
         if (limit && (await c.getCacheStats()).total_bytes >= limit * 1024 ** 3)
           break;

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef, useEffect } from "react";
 import { Play } from "lucide-react";
 import { useFade } from "../services/fade";
 import { back, change, prefs, set } from "./core";
@@ -29,12 +29,15 @@ export function SeekArt({
   style,
   progress = 0.45,
   playing = false,
+  clock,
 }: {
   style: string;
   progress?: number;
   playing?: boolean;
+  clock?: () => number | undefined;
 }) {
   const clip = useId();
+  const svg = useRef<SVGSVGElement>(null);
   const x = Math.min(1, Math.max(0, progress || 0)) * 320;
   const live = style === "Живая волна",
     bar = live || style === "Плавный",
@@ -42,8 +45,44 @@ export function SeekArt({
   const thin = style === "Тонкий",
     ticks = style === "Волновой";
   const end = Math.max(0, x - (bar ? 7 : 0));
+  useEffect(() => {
+    if (!clock || !playing || !svg.current) return;
+    const root = svg.current;
+    const rest = root.querySelector("[data-rest]"),
+      line = root.querySelector("[data-line]"),
+      mask = root.querySelector("rect"),
+      thumb = root.querySelector("[data-thumb]"),
+      dot = root.querySelector("circle"),
+      flow = root.querySelector("[data-flow]");
+    let frame = 0,
+      last = -1;
+    function draw() {
+      frame = requestAnimationFrame(draw);
+      const position = clock?.();
+      if (position === undefined || !Number.isFinite(position)) return;
+      const x = Math.max(0, Math.min(320, position * 320));
+      if (x === last) return;
+      last = x;
+      const end = Math.max(0, x - (bar ? 7 : 0));
+      rest?.setAttribute(
+        "d",
+        "M" + Math.min(320, x + (bar ? 7 : 0)) + " 16H320",
+      );
+      line?.setAttribute("d", "M0 16H" + end);
+      mask?.setAttribute("width", String(end));
+      thumb?.setAttribute(
+        "d",
+        "M" + Math.max(2, Math.min(x, 318)) + (live ? " 8v16" : " 4v24"),
+      );
+      dot?.setAttribute("cx", String(x));
+      flow?.setAttribute("transform", "scale(" + x / 140 + " 1)");
+    }
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, clock, style, bar, live]);
   return (
     <svg
+      ref={svg}
       className="seek-art"
       viewBox="0 0 320 32"
       preserveAspectRatio="none"
@@ -57,11 +96,12 @@ export function SeekArt({
         <path d={bars} opacity=".28" />
       ) : (
         <path
+          data-rest=""
           d={"M" + Math.min(320, x + (bar ? 7 : 0)) + " 16H320"}
           opacity=".3"
         />
       )}
-      {end > 0 &&
+      {(end > 0 || playing) &&
         (wave || ticks ? (
           <>
             <defs>
@@ -77,12 +117,13 @@ export function SeekArt({
             </g>
           </>
         ) : (
-          <path d={"M0 16H" + end} />
+          <path data-line="" d={"M0 16H" + end} />
         ))}
       {style === "Переливы" && (
         <g
           stroke="none"
           fill="currentColor"
+          data-flow=""
           transform={"scale(" + x / 140 + " 1)"}
         >
           <path opacity=".2" d="M0 16C30 -13 45 26 86 9Q105 1 140 16Z" />
@@ -92,6 +133,7 @@ export function SeekArt({
       )}
       {bar && (
         <path
+          data-thumb=""
           d={"M" + Math.max(2, Math.min(x, 318)) + (live ? " 8v16" : " 4v24")}
         />
       )}

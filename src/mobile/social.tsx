@@ -1,4 +1,4 @@
-import { useDismiss } from "./useDismiss";
+import { useDismiss, dismissTap } from "./useDismiss";
 import { useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -513,7 +513,7 @@ export function Person({ id }: { id: string }) {
         </button>
       )}
       {sheet === "Список друзей" && (
-        <div className="overlay" onClick={back}>
+        <div className="overlay" onClick={e=>dismissTap(e,back)}>
           <section
             className="sheet"
             role="dialog"
